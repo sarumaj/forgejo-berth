@@ -6,6 +6,8 @@ Unreleased section.
 
 ## Unreleased
 
+## 0.4.2 - 2026-11-28
+
 ### Fixed
 
 - A runner kept running a job whose run was deleted (or cancelled, or ended in Forgejo while its
