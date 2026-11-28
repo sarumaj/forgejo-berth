@@ -358,3 +358,41 @@ func (c *Client) TaskJob(ctx context.Context, task int64, candidates []broker.Jo
 	}
 	return broker.Job{}, "", false, nil
 }
+
+// TaskStatus tells how a task of the repository (owner/name) stands in Forgejo: its status
+// (running, success, failure, cancelled, ...) and whether it is there at all. The repository's
+// tasks come newest first: the pages are read until the task, or one older than it, shows. A
+// task missing so is gone (its run deleted); so is the repository, when Forgejo does not know it.
+func (c *Client) TaskStatus(ctx context.Context, repo string, task int64) (string, bool, error) {
+	owner, name, ok := strings.Cut(repo, "/")
+	if !ok || owner == "" || name == "" || strings.Contains(name, "/") || task <= 0 {
+		return "", false, fmt.Errorf("task %d of %q: not a repository's task", task, repo)
+	}
+	path := fmt.Sprintf("/repos/%s/%s/actions/tasks", url.PathEscape(owner), url.PathEscape(name))
+	for p := 1; p <= pages; p++ {
+		data, err := c.call(ctx, http.MethodGet, fmt.Sprintf("%s?page=%d&limit=%d", path, p, page), c.admin, nil)
+		var h *HTTPError
+		if errors.As(err, &h) && h.Status == http.StatusNotFound {
+			return "", false, nil
+		}
+		if err != nil {
+			return "", false, err
+		}
+		list := records(data, "workflow_runs")
+		oldest := int64(0)
+		for _, r := range list {
+			id := number(r["id"])
+			if id == task {
+				return text(r["status"]), true, nil
+			}
+			if oldest == 0 || id < oldest {
+				oldest = id
+			}
+		}
+		if len(list) < page || (oldest != 0 && oldest < task) {
+			return "", false, nil
+		}
+	}
+	// Further back than the pages read: not known to be gone.
+	return "", true, nil
+}

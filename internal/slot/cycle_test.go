@@ -472,6 +472,15 @@ func TestTheTaskLine(t *testing.T) {
 			t.Errorf("%s: task %d, want %d", tc.name, got, tc.task)
 		}
 	}
+	for _, tc := range []struct{ journal, repo string }{
+		{realJournal, "alice/app"},
+		{`{"level":"info","msg":"task 23 repo is bob/site https://data.forgejo.org x","time":"t"}` + "\n", "bob/site"},
+		{`level=info msg="task 8 repo is carol/x"` + "\n", "carol/x"},
+	} {
+		if _, repo := ParseTaskRepo(tc.journal); repo != tc.repo {
+			t.Errorf("repository %q, want %q", repo, tc.repo)
+		}
+	}
 }
 
 func TestPeakMiBAddsSwapAndRoundsUp(t *testing.T) {

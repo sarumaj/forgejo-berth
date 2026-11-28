@@ -85,11 +85,15 @@ type StatusDocument struct {
 
 // SlotStatus is one slot of a status answer.
 type SlotStatus struct {
-	Container  string    `json:"container"`
-	State      string    `json:"state"`
-	StateSince int64     `json:"state_since"`
-	Assignment string    `json:"assignment"`
-	Last       *Finished `json:"last"`
+	Container  string `json:"container"`
+	State      string `json:"state"`
+	StateSince int64  `json:"state_since"`
+	Assignment string `json:"assignment"`
+	// Task and Repo are the task the assignment's runner runs and its repository, once the
+	// runner's journal names them; a slot side that does not report them omits them.
+	Task int64     `json:"task,omitempty"`
+	Repo string    `json:"repo,omitempty"`
+	Last *Finished `json:"last"`
 	// Paused is set while the slot is paused or pausing; a slot side that knows no pause
 	// omits it.
 	Paused bool `json:"paused,omitempty"`
@@ -135,7 +139,7 @@ func FromStatus(host string, doc StatusDocument) []Slot {
 			continue
 		}
 		slot := Slot{Host: host, Container: st.Container, State: st.State, Assignment: st.Assignment,
-			Paused: st.Paused}
+			Paused: st.Paused, RunningTask: st.Task, RunningRepo: st.Repo}
 		if st.Last != nil {
 			slot.Finished, slot.Task, slot.PeakMiB = st.Last.Assignment, st.Last.Task, st.Last.PeakMiB
 			slot.Seconds, slot.Unused = st.Last.Seconds, st.Last.Unused
@@ -190,6 +194,15 @@ func (s *SSH) Resume(ctx context.Context, host config.Host, container string) (s
 	}
 	out, err := s.request(ctx, host, "resume "+container, nil)
 	return strings.TrimSpace(string(out)), err
+}
+
+// Abandon runs `abandon <container> <assignment>`; a slot side that does not know it refuses.
+func (s *SSH) Abandon(ctx context.Context, host config.Host, container, assignment string) error {
+	if !config.Name.MatchString(container) || !AssignmentID.MatchString(assignment) {
+		return fmt.Errorf("abandon %q %q: not a slot or assignment name", container, assignment)
+	}
+	_, err := s.request(ctx, host, "abandon "+container+" "+assignment, nil)
+	return err
 }
 
 // Release runs `release <container> <assignment>`.

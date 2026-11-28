@@ -320,6 +320,17 @@ func (d *System) task() int64 {
 	return slot.ParseTask(logs)
 }
 
+// Task is the task the runner took and its repository, from its log (0 and "": none).
+func (d *System) Task() (int64, string) {
+	ctx, cancel := d.ctx(1)
+	defer cancel()
+	logs, err := d.engine.Logs(ctx, d.name, 0)
+	if err != nil {
+		return 0, ""
+	}
+	return slot.ParseTaskRepo(logs)
+}
+
 // Busy sees the job from the runner's task line: its job's containers run in the slot's own
 // Docker, which runs nothing else.
 func (d *System) Busy() bool { return d.task() != 0 }

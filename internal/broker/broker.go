@@ -28,6 +28,13 @@ const (
 	// (seconds) and still idle at that many looks in a row.
 	releaseAfter = 60.0
 	releaseLooks = 2
+	// goneEvery is the time between two looks at a running task in Forgejo (seconds); a task
+	// gone (its run deleted) or cancelled is abandoned at goneLooks looks in a row, one that
+	// ended there while its runner still runs at endedLooks (a runner exits within seconds of
+	// its job's end, and its last report may come after Forgejo's).
+	goneEvery  = 30.0
+	goneLooks  = 2
+	endedLooks = 4
 	// LostAfter is how long an assignment no slot reports is kept (seconds): a slot takes a
 	// few seconds to pick an assignment up, and a look may miss it.
 	LostAfter = 90.0
@@ -38,7 +45,7 @@ var learnedEnds = []string{"success", "failure"}
 
 // Events are the counters the broker keeps.
 var Events = []string{"assigned", "learned", "unlearned", "unused", "failed", "underestimated",
-	"released", "would_assign", "backed_off"}
+	"released", "would_assign", "backed_off", "abandoned"}
 
 // Runner is a runner of one of the broker's scopes.
 type Runner struct {
@@ -70,6 +77,13 @@ type Forge interface {
 	TaskJob(ctx context.Context, task int64, candidates []Job) (job Job, end string, found bool, err error)
 }
 
+// TaskChecker is a Forge that tells how a running task stands: its status (running,
+// success, failure, cancelled, ...) and whether it is there at all (a deleted run's tasks are
+// not). The broker gives up the runners of jobs gone so (abandonGone).
+type TaskChecker interface {
+	TaskStatus(ctx context.Context, repo string, task int64) (status string, found bool, err error)
+}
+
 // Broker is one look at the jobs and the slots after another.
 type Broker struct {
 	cfg      *config.Config
@@ -91,6 +105,11 @@ type Broker struct {
 	// those asked to release.
 	orphaned map[string]int
 	released map[string]bool
+	// gone counts the looks in a row a running assignment's task was gone from Forgejo (or
+	// ended there), lookedAt is when it was last looked at, abandoned those given up.
+	gone      map[string]int
+	lookedAt  map[string]float64
+	abandoned map[string]bool
 	// firstSeen is when each waiting job was first seen (Forgejo does not say since when).
 	firstSeen map[int64]float64
 	// backoffs are the waiting jobs whose runners went unused, by job id; unused the runners
@@ -124,6 +143,9 @@ func New(cfg *config.Config, o Options) (*Broker, error) {
 		reachable: map[string]bool{},
 		orphaned:  map[string]int{},
 		released:  map[string]bool{},
+		gone:      map[string]int{},
+		lookedAt:  map[string]float64{},
+		abandoned: map[string]bool{},
 		firstSeen: map[int64]float64{},
 		backoffs:  map[int64]Backoff{},
 	}
@@ -246,6 +268,7 @@ func (b *Broker) Tick(ctx context.Context) error {
 	b.firstSeen = firstSeen
 	b.updateBackoffs(jobs, now)
 	b.releaseOrphans(ctx, seen, jobs, now)
+	b.abandonGone(ctx, seen, now)
 	// The hosts that did not answer get no runner: their slots are unknown.
 	var answered []provider.Slot
 	for _, s := range seen {
@@ -451,6 +474,85 @@ func (b *Broker) releaseOrphans(ctx context.Context, seen []provider.Slot, jobs 
 		b.released[a.ID] = true
 		b.counts["released"]++
 		b.log.Info("released, its jobs wait no more", where...)
+	}
+}
+
+// abandonGone gives up the jobs that are gone from Forgejo while a runner still runs them:
+// the run deleted (its tasks are gone), cancelled, or the job ended there and its runner did
+// not exit. No one waits for what such a runner makes, and its reservation holds the host:
+// the slot stops it (gracefully, with its job) and resets. Only with a Forge that tells a
+// task's status and slots that can abandon; a look that fails says nothing.
+func (b *Broker) abandonGone(ctx context.Context, seen []provider.Slot, now float64) {
+	checker, ok := b.forge.(TaskChecker)
+	if !ok {
+		return
+	}
+	abandoner, canAbandon := b.slots.(provider.Abandoner)
+	running := map[string]bool{}
+	for _, s := range seen {
+		id := s.Assignment
+		if s.State != provider.Running || id == "" || s.RunningTask == 0 || s.RunningRepo == "" {
+			continue
+		}
+		running[id] = true
+		if b.abandoned[id] || now-b.lookedAt[id] < goneEvery {
+			continue
+		}
+		b.lookedAt[id] = now
+		status, found, err := checker.TaskStatus(ctx, s.RunningRepo, s.RunningTask)
+		where := []any{"host", s.Host, "container", s.Container, "assignment", id, "repo", s.RunningRepo,
+			"task", s.RunningTask}
+		if err != nil {
+			b.log.Warn("its task could not be looked up", append(where, "error", err)...)
+			continue
+		}
+		why, looks := "", goneLooks
+		switch {
+		case !found:
+			why = "its run was deleted"
+		case status == "cancelled":
+			why = "its run was cancelled"
+		case slices.Contains([]string{"success", "failure", "skipped"}, status):
+			why, looks = "it ended in Forgejo ("+status+") and its runner still runs", endedLooks
+		}
+		if why == "" {
+			delete(b.gone, id)
+			continue
+		}
+		b.gone[id]++
+		if b.gone[id] < looks {
+			continue
+		}
+		h, ok := b.cfg.Host(s.Host)
+		if !ok {
+			continue
+		}
+		where = append(where, "why", why)
+		if b.shadow {
+			b.log.Info("would abandon its job, gone from Forgejo", where...)
+			b.abandoned[id] = true
+			continue
+		}
+		if !canAbandon {
+			b.log.Warn("its job is gone from Forgejo, but the slots cannot abandon it", where...)
+			b.abandoned[id] = true
+			continue
+		}
+		if err := abandoner.Abandon(ctx, h, s.Container, id); err != nil {
+			b.log.Warn("not abandoned", append(where, "error", err)...)
+			continue
+		}
+		b.abandoned[id] = true
+		b.counts["abandoned"]++
+		b.log.Warn("abandoned its job, gone from Forgejo", where...)
+	}
+	// What no slot runs any more is forgotten.
+	for id := range b.lookedAt {
+		if !running[id] {
+			delete(b.lookedAt, id)
+			delete(b.gone, id)
+			delete(b.abandoned, id)
+		}
 	}
 }
 

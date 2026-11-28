@@ -161,3 +161,78 @@ func TestAnErrorNamesNoToken(t *testing.T) {
 		t.Fatalf("error %v", err)
 	}
 }
+
+// tasks serves a repository's tasks newest first, from the ids given, a page of page each.
+func tasks(ids []int64, status map[int64]string) func(http.ResponseWriter, *http.Request) {
+	return func(w http.ResponseWriter, r *http.Request) {
+		p := 1
+		_, _ = fmt.Sscan(r.URL.Query().Get("page"), &p)
+		var list []map[string]any
+		for i := (p - 1) * page; i < min(p*page, len(ids)); i++ {
+			s := status[ids[i]]
+			if s == "" {
+				s = "success"
+			}
+			list = append(list, map[string]any{"id": ids[i], "status": s, "name": "test"})
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"workflow_runs": list, "total_count": len(ids)})
+	}
+}
+
+func TestTaskStatus(t *testing.T) {
+	// 120 tasks, newest first: 1120 down to 1001; 1050 runs, 1030 was cancelled, 1077 was
+	// deleted with its run.
+	var ids []int64
+	for id := int64(1120); id > 1000; id-- {
+		if id != 1077 {
+			ids = append(ids, id)
+		}
+	}
+	c, seen := api(t, map[string]func(http.ResponseWriter, *http.Request){
+		"GET /api/v1/repos/alice/app/actions/tasks": tasks(ids, map[int64]string{1050: "running", 1030: "cancelled"}),
+	})
+	for _, tc := range []struct {
+		task   int64
+		status string
+		found  bool
+		pages  int
+	}{
+		{1050, "running", true, 2},
+		{1030, "cancelled", true, 2},
+		{1077, "", false, 1},
+		{1119, "success", true, 1},
+	} {
+		*seen = nil
+		status, found, err := c.TaskStatus(context.Background(), "alice/app", tc.task)
+		if err != nil || status != tc.status || found != tc.found || len(*seen) != tc.pages {
+			t.Errorf("task %d: %q %v %v after %d pages, want %q %v after %d", tc.task, status, found, err,
+				len(*seen), tc.status, tc.found, tc.pages)
+		}
+	}
+	if !strings.HasSuffix((*seen)[0], "?page=1&limit=50 token admin") {
+		t.Fatalf("requests %v", *seen)
+	}
+}
+
+func TestTaskStatusOfAGoneRepositoryOrAMalformedOne(t *testing.T) {
+	c, _ := api(t, nil)
+	if status, found, err := c.TaskStatus(context.Background(), "alice/gone", 5); err != nil || found || status != "" {
+		t.Fatalf("a repository Forgejo does not know: %q %v %v", status, found, err)
+	}
+	for _, repo := range []string{"", "alice", "alice/app/x", "/app"} {
+		if _, _, err := c.TaskStatus(context.Background(), repo, 5); err == nil {
+			t.Errorf("%q: no error", repo)
+		}
+	}
+}
+
+func TestTaskStatusFailsOnAServerError(t *testing.T) {
+	c, _ := api(t, map[string]func(http.ResponseWriter, *http.Request){
+		"GET /api/v1/repos/alice/app/actions/tasks": func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusBadGateway)
+		},
+	})
+	if _, _, err := c.TaskStatus(context.Background(), "alice/app", 5); err == nil {
+		t.Fatal("no error on HTTP 502")
+	}
+}

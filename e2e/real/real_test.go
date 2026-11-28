@@ -553,3 +553,101 @@ func cutShort(t *testing.T, b *broker.Broker, logs *syncBuffer, cycles func() []
 	}
 	resume(busy)
 }
+
+const goneWorkflow = `on: [push]
+defaults:
+  run:
+    shell: sh
+jobs:
+  long:
+    runs-on: docker
+    steps:
+      - run: echo started; sleep 1800
+`
+
+// goneRun cancels the run of a job a slot runs and deletes it at once (Forgejo deletes only a
+// run that is done): the runner may never learn of the cancel, its reports to a task that is
+// gone failing. Either it stops its job itself, or the broker finds the task gone from Forgejo
+// and has the slot abandon it; the slot is ready again long before the job would have ended.
+func goneRun(t *testing.T, b *broker.Broker, logs *syncBuffer, cycles func() []provider.CycleStats) {
+	base := env(t, "BERTH_REAL_URL")
+	alice, _ := config.ReadSecret(env(t, "BERTH_REAL_ALICE_TOKEN_FILE"))
+	ctx := context.Background()
+	api(t, base, alice, "POST", "/user/repos", map[string]any{"name": "gone", "auto_init": true,
+		"default_branch": "main"})
+	push(t, base, alice, "alice/gone", ".forgejo/workflows/ci.yml", goneWorkflow)
+	state := func(container string) string {
+		for _, c := range cycles() {
+			if c.Container == container {
+				return c.State
+			}
+		}
+		return ""
+	}
+	tick := func() {
+		if err := b.Tick(ctx); err != nil {
+			t.Logf("tick: %v", err)
+		}
+		time.Sleep(2 * time.Second)
+	}
+	var run any
+	busy := ""
+	deadline := time.Now().Add(5 * time.Minute)
+	for busy == "" {
+		if time.Now().After(deadline) {
+			t.Fatalf("the long job did not start, cycles %+v\nlog:\n%s", cycles(), logs.String())
+		}
+		tick()
+		if runs := listOf(getJSON(t, base, alice, "/repos/alice/gone/actions/runs"), "workflow_runs"); len(runs) > 0 &&
+			runs[0]["status"] == "running" {
+			run = runs[0]["id"]
+			for _, c := range cycles() {
+				if c.State == provider.Running {
+					busy = c.Container
+				}
+			}
+		}
+	}
+	// Its step runs, then its run is cancelled and deleted at once.
+	time.Sleep(5 * time.Second)
+	runPath := fmt.Sprintf("%s/api/v1/repos/alice/gone/actions/runs/%v", base, run)
+	call := func(method, url string) int {
+		req, _ := http.NewRequest(method, url, nil)
+		req.Header.Set("Authorization", "token "+alice)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	if code := call(http.MethodPost, runPath+"/cancel"); code >= 300 {
+		t.Fatalf("the run was not cancelled: HTTP %d", code)
+	}
+	deadline = time.Now().Add(30 * time.Second)
+	for call(http.MethodDelete, runPath) >= 300 {
+		if time.Now().After(deadline) {
+			t.Fatal("the cancelled run was not deleted")
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	deleted := time.Now()
+	deadline = deleted.Add(4 * time.Minute)
+	for state(busy) != provider.Ready {
+		if time.Now().After(deadline) {
+			t.Fatalf("the slot %s is %s, not ready again\nlog:\n%s", busy, state(busy), logs.String())
+		}
+		tick()
+	}
+	text := logs.String()
+	if strings.Contains(text, `msg="abandoned its job, gone from Forgejo"`) {
+		if !strings.Contains(text, "stops its runner: its job is gone from Forgejo") {
+			t.Fatalf("abandoned, but the slot did not say why\nlog:\n%s", text)
+		}
+		t.Logf("the runner went on; abandoned and ready again %.0f seconds after the run was deleted",
+			time.Since(deleted).Seconds())
+	} else {
+		t.Logf("the runner stopped its job itself; ready again %.0f seconds after the run was deleted",
+			time.Since(deleted).Seconds())
+	}
+}

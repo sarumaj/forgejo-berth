@@ -23,8 +23,8 @@ import (
 //	msg="task 1 repo is alice/app https://data.forgejo.org https://forgejo.example.org"
 //
 // A job's output never reaches the runner's journal (it goes to Forgejo), and only the
-// first such line counts: a runner takes one task.
-var TaskLine = regexp.MustCompile(`(?:\bmsg="|"msg":\s*")task (\d+) repo is `)
+// first such line counts: a runner takes one task. Its second group is the repository.
+var TaskLine = regexp.MustCompile(`(?:\bmsg="|"msg":\s*")task (\d+) repo is ([^\s"\\]+)`)
 
 // The configuration's placeholders.
 const (
@@ -281,21 +281,35 @@ func (i *Incus) journal(format string, lines int) ([]byte, error) {
 
 // task is the task the runner took, from its journal of this boot (0: none).
 func (i *Incus) task() int64 {
+	task, _ := i.Task()
+	return task
+}
+
+// Task is the task the runner took and its repository (owner/name), from its journal of this
+// boot (0 and "": none).
+func (i *Incus) Task() (int64, string) {
 	out, err := i.journal("cat", 0)
 	if err != nil {
-		return 0
+		return 0, ""
 	}
-	return ParseTask(string(out))
+	return ParseTaskRepo(string(out))
 }
 
 // ParseTask returns the task of the journal's first task line (0: none).
 func ParseTask(journal string) int64 {
+	task, _ := ParseTaskRepo(journal)
+	return task
+}
+
+// ParseTaskRepo returns the task of the journal's first task line and its repository (0 and
+// "": none).
+func ParseTaskRepo(journal string) (int64, string) {
 	m := TaskLine.FindStringSubmatch(journal)
 	if m == nil {
-		return 0
+		return 0, ""
 	}
 	n, _ := strconv.ParseInt(m[1], 10, 64)
-	return n
+	return n, m[2]
 }
 
 // TookTask tells whether the runner's journal shows it took a task.

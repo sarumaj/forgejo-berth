@@ -138,6 +138,12 @@ type Provider interface {
     // Release asks the slot to stop the assignment's runner if it has no job yet.
     Release(ctx context.Context, host config.Host, container, assignment string) error
 }
+
+// Abandoner is a provider whose slots give up a job gone from Forgejo (optional; all three
+// providers implement it).
+type Abandoner interface {
+    Abandon(ctx context.Context, host config.Host, container, assignment string) error
+}
 ```
 
 A finished slot's peak and task id are part of `Status` (the `last` object), so a slot needs no
@@ -253,6 +259,14 @@ with an assignment already waiting, and an assignment out of shape.
 `release <container> <assignment>` asks the cycle to stop the assignment's runner if it still
 has no job. It refuses a slot that does not hold that assignment.
 
+`abandon <container> <assignment>` asks the cycle to stop the assignment's runner with its job
+or without (see [Abandoning a job gone from Forgejo](#abandoning-a-job-gone-from-forgejo)),
+written to `<container>.abandon`; it refuses a slot that does not hold that assignment. A slot
+side of an older version refuses the request as unknown, and the broker logs it.
+
+A slot's `status` entry has `task` and `repo` (owner/name) while its runner runs a job whose
+task its journal names (omitted otherwise, and by a slot side of an older version).
+
 `pause <container>` and `pause <container> stop` pause the slot (see
 [Pausing a slot](#pausing-a-slot)), `resume <container>` resumes it; each prints the slot's
 state. A paused slot's `status` entry has `"paused": true` (omitted otherwise), and `assign`
@@ -279,7 +293,9 @@ loop:
    populated Docker scope under the runner's cgroup). A runner with no job after the
    assignment's `unused_minutes`, or released by the broker, is stopped, unless its journal shows
    it took a task (a job still pulling its image). A job longer than `job_hours` is cut
-   short (see [Cutting a job short](#cutting-a-job-short));
+   short (see [Cutting a job short](#cutting-a-job-short)), and so is one the broker abandons
+   (`<container>.abandon`); the cycle reports the job's task and repository (the runner's
+   journal's task line) in its state while it runs;
 5. **finish**: note the task id (the first `task N repo is` line of the runner's journal) and the
    container cgroup's `memory.peak` plus `memory.swap.peak` (rounded up to MiB) in the state's
    `last`, with the job's CPU use (see [CPU](#cpu)); then back to 1. The peak is the job's
@@ -291,7 +307,8 @@ starts while the runner its last cycle served is still active stops that runner 
 before its first reset.
 
 The state goes to `<state_dir>/<container>.json`; the assignment to `<container>.assignment`,
-the release to `<container>.release`, a pause to `<container>.pause`.
+the release to `<container>.release`, an abandon to `<container>.abandon`, a pause to
+`<container>.pause`.
 
 ### Pausing a slot
 
@@ -690,8 +707,28 @@ shows that case.
   another runner) or all of whose waiting ones are backed off is released once it is 60 seconds
   old and seen so at two looks in a row.
 - The slot's cycle stops a runner unused for `unused_minutes` (15) anyway.
+- A runner that runs a job gone from Forgejo is abandoned (below).
 - An assignment no slot reports for 90 seconds is lost (its cycle restarted before taking it);
   its runner is deleted. One on a host no longer configured is lost at once.
+
+### Abandoning a job gone from Forgejo
+
+A runner keeps running a job whose run was deleted: nothing tells it, and it holds its slot and
+its reservation (perhaps most of the host) until the job would have ended, while other jobs
+wait. The broker looks at each running slot's task in Forgejo (its repository's tasks,
+`GET /repos/{owner}/{repo}/actions/tasks`, newest first) at most every 30 seconds and abandons
+the job when:
+
+- the task is gone (its run deleted), or the repository is: at two looks in a row;
+- the task was cancelled: at two looks in a row (a runner usually stops a cancelled job itself,
+  this one did not);
+- the task ended (success, failure, skipped) and its runner still runs: at four looks in a row.
+
+A look that fails says nothing. Abandoning asks the slot (`abandon`), whose cycle stops the
+runner as for a job cut short (gracefully: the runner reports what it can, then exits) and
+resets the slot, which takes the next assignment. The job's peak is not learned (its end is
+not success or failure). The event `abandoned` counts them; in shadow mode the broker only
+logs that it would.
 
 ## Observability
 
@@ -710,8 +747,8 @@ shows that case.
   | `forgejo_berth_shadow`            |          | gauge   |
 
   Events: `assigned`, `learned`, `unlearned`, `unused`, `failed`, `underestimated`, `released`,
-  `backed_off` (each back-off, the first and each longer one), and in shadow mode
-  `would_assign`.
+  `backed_off` (each back-off, the first and each longer one), `abandoned` (a running job gone
+  from Forgejo), and in shadow mode `would_assign`.
 - The reset cycles' metrics, one series per slot:
 
   | Metric                                   | Labels                         | Kind    |

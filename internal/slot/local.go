@@ -83,6 +83,11 @@ func (l *Local) Release(container, id string) error {
 	return Release(l.slots, container, id)
 }
 
+// Abandon asks the slot's cycle to stop the assignment's runner, with its job or without.
+func (l *Local) Abandon(container, id string) error {
+	return Abandon(l.slots, container, id)
+}
+
 // Pause pauses the slot (see PauseSlot).
 func (l *Local) Pause(container string, stop bool) (string, error) {
 	return PauseSlot(l.slots, container, stop)
@@ -144,6 +149,15 @@ func (h Hosted) Release(_ context.Context, host config.Host, container, assignme
 		return fmt.Errorf("%s: no such host", host.Name)
 	}
 	return l.Release(container, assignment)
+}
+
+// Abandon asks a slot of the host to stop the assignment's runner, with its job or without.
+func (h Hosted) Abandon(_ context.Context, host config.Host, container, assignment string) error {
+	l, ok := h[host.Name]
+	if !ok {
+		return fmt.Errorf("%s: no such host", host.Name)
+	}
+	return l.Abandon(container, assignment)
 }
 
 // Pause pauses a slot of the host.
