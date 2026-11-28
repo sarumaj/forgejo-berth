@@ -31,6 +31,20 @@ type fakeForge struct {
 	ends       map[int64]string
 	listed     []Runner
 	taskErr    error
+	// statuses are the running tasks' statuses in Forgejo, by task (missing: the task is
+	// gone); statusErr fails the look.
+	statuses  map[int64]string
+	statusErr error
+	looked    int
+}
+
+func (f *fakeForge) TaskStatus(_ context.Context, _ string, task int64) (string, bool, error) {
+	f.looked++
+	if f.statusErr != nil {
+		return "", false, f.statusErr
+	}
+	status, ok := f.statuses[task]
+	return status, ok, nil
 }
 
 func (f *fakeForge) WaitingJobs(context.Context) ([]Job, error) { return slices.Clone(f.jobs), nil }
@@ -66,12 +80,13 @@ func (f *fakeForge) TaskJob(_ context.Context, task int64, candidates []Job) (Jo
 
 // fakeSlots is the hosts' slots: their status as set, the handoffs given to them.
 type fakeSlots struct {
-	slots    map[string][]provider.Slot
-	assigned []provider.Handoff
-	where    []string
-	down     map[string]bool
-	released []string
-	refuse   error
+	slots     map[string][]provider.Slot
+	assigned  []provider.Handoff
+	where     []string
+	down      map[string]bool
+	released  []string
+	abandoned []string
+	refuse    error
 	// cycles are the slots' cycles, as a provider that runs them reports them.
 	cycles []provider.CycleStats
 }
@@ -103,6 +118,11 @@ func (f *fakeSlots) Assign(_ context.Context, h config.Host, container string, h
 
 func (f *fakeSlots) Release(_ context.Context, h config.Host, container, assignment string) error {
 	f.released = append(f.released, h.Name+"/"+container+" "+assignment)
+	return nil
+}
+
+func (f *fakeSlots) Abandon(_ context.Context, h config.Host, container, assignment string) error {
+	f.abandoned = append(f.abandoned, h.Name+"/"+container+" "+assignment)
 	return nil
 }
 

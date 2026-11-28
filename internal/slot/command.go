@@ -33,6 +33,8 @@ type cycleState struct {
 	State      string             `json:"state"`
 	StateSince int64              `json:"state_since"`
 	Assignment string             `json:"assignment"`
+	Task       int64              `json:"task"`
+	Repo       string             `json:"repo"`
 	Last       *provider.Finished `json:"last"`
 }
 
@@ -70,7 +72,7 @@ func Status(slots map[string]*Settings) provider.StatusDocument {
 		s := slots[name]
 		st := readState(s)
 		entry := provider.SlotStatus{Container: name, State: st.State, StateSince: st.StateSince,
-			Assignment: st.Assignment, Last: st.Last}
+			Assignment: st.Assignment, Task: st.Task, Repo: st.Repo, Last: st.Last}
 		if entry.State == "" {
 			entry.State = "unknown"
 		}
@@ -122,6 +124,20 @@ func Release(slots map[string]*Settings, container, id string) error {
 		return refuse("%s does not hold %s", container, id)
 	}
 	return writePrivate(s.path(".release"), []byte(id))
+}
+
+// Abandon asks the slot's cycle to stop the assignment's runner, with its job or without:
+// the job is gone from Forgejo (its run deleted or cancelled, or ended there while the
+// runner still runs it).
+func Abandon(slots map[string]*Settings, container, id string) error {
+	s, ok := slots[container]
+	if !ok {
+		return refuse("no slot %s", container)
+	}
+	if readState(s).Assignment != id {
+		return refuse("%s does not hold %s", container, id)
+	}
+	return writePrivate(s.path(".abandon"), []byte(id))
 }
 
 // How a slot pauses, as its pause file says: once its job ended, or at once.
@@ -204,6 +220,9 @@ func Command(request string, settingsDir string, stdin io.Reader, stdout, stderr
 		case len(words) == 3 && words[0] == "release" && config.Name.MatchString(words[1]) &&
 			provider.AssignmentID.MatchString(words[2]):
 			return Release(slots, words[1], words[2])
+		case len(words) == 3 && words[0] == "abandon" && config.Name.MatchString(words[1]) &&
+			provider.AssignmentID.MatchString(words[2]):
+			return Abandon(slots, words[1], words[2])
 		case (len(words) == 2 || len(words) == 3 && words[2] == PauseStop) && words[0] == "pause" &&
 			config.Name.MatchString(words[1]):
 			state, err := PauseSlot(slots, words[1], len(words) == 3)
@@ -219,7 +238,7 @@ func Command(request string, settingsDir string, stdin io.Reader, stdout, stderr
 			return err
 		}
 		return refuse("usage: status | assign <container> | release <container> <assignment> | " +
-			"pause <container> [stop] | resume <container>")
+			"abandon <container> <assignment> | pause <container> [stop] | resume <container>")
 	}()
 	if err == nil {
 		return 0

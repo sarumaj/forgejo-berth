@@ -40,6 +40,11 @@ type Slot struct {
 	Unused bool
 	// Paused is set when the slot is paused or pausing (its job still running).
 	Paused bool
+	// RunningTask and RunningRepo are the task the held assignment's runner runs and its
+	// repository (owner/name), once its journal names them (0 and "": not yet, or a slot side
+	// that does not report them).
+	RunningTask int64
+	RunningRepo string
 	// CPUCores is the job's average CPU use in cores, CPUPressure the share of its run time
 	// some of its tasks waited for a CPU (0: not measured).
 	CPUCores    float64
@@ -74,6 +79,12 @@ type Provider interface {
 	Assign(ctx context.Context, host config.Host, container string, h Handoff) error
 	// Release asks the slot to stop the assignment's runner if it has no job yet.
 	Release(ctx context.Context, host config.Host, container, assignment string) error
+}
+
+// Abandoner is a provider whose slots give up a job that is gone from Forgejo: the
+// assignment's runner is stopped, with its job or without, and the slot reset.
+type Abandoner interface {
+	Abandon(ctx context.Context, host config.Host, container, assignment string) error
 }
 
 // Pauser pauses and resumes a slot; each returns the slot's state as it is then.

@@ -4,6 +4,17 @@ All notable changes to this project are documented in this file. The release bot
 writes each version's section from the commits (Conventional Commits) and the hand-written
 Unreleased section.
 
+## Unreleased
+
+### Fixed
+
+- A runner kept running a job whose run was deleted (or cancelled, or ended in Forgejo while its
+  runner did not exit) until the job would have ended, holding its slot and its reservation
+  while other jobs waited. The broker now looks at each running slot's task in Forgejo and has
+  the slot abandon such a job: its runner is stopped and the slot reset within about a minute.
+  Slots report the task and repository they run (`status`: `task`, `repo`); the SSH slot command
+  takes `abandon <container> <assignment>`; the event `abandoned` counts them.
+
 ## 0.4.1 - 2026-11-25
 
 ### Fixed

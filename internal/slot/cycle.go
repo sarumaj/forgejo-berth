@@ -53,6 +53,13 @@ type System interface {
 	CPU() (usage, pressure int64, ok bool)
 }
 
+// TaskSource is a System that names the task its runner took and the task's repository
+// (owner/name), from the runner's journal or log (0 and "": none yet). The cycle reports it
+// while the job runs, so that the broker can tell when the job is gone from Forgejo.
+type TaskSource interface {
+	Task() (int64, string)
+}
+
 // Cycle resets a container, serves one assignment, and starts over.
 type Cycle struct {
 	settings *Settings
@@ -75,6 +82,10 @@ type Cycle struct {
 	// that resumes takes the assignment up where it was.
 	servedSince, jobSince time.Time
 	unusedMinutes         float64
+	// task and repo are the task the runner runs and its repository, once its journal names
+	// them (TaskSource), for the broker's look at Forgejo.
+	task int64
+	repo string
 	// cpuAtJob is the container's CPU counters when the job was first seen.
 	cpuAtJob [2]int64
 	cpuOK    bool
@@ -218,8 +229,9 @@ func (c *Cycle) holdPaused() {
 // before a pause is served.
 func (c *Cycle) WaitAssignment() (provider.Parsed, bool) {
 	path := c.settings.path(".assignment")
-	// A release that came too late for the last assignment is of no use to the next.
+	// A release or abandon that came too late for the last assignment is of no use to the next.
 	_ = os.Remove(c.settings.path(".release"))
+	_ = os.Remove(c.settings.path(".abandon"))
 	c.setState(provider.Ready)
 	since := c.now()
 	for !c.stopping() {
@@ -251,13 +263,37 @@ func (c *Cycle) WaitAssignment() (provider.Parsed, bool) {
 
 // released tells whether the broker released the assignment (its file is taken either way).
 func (c *Cycle) released(a provider.Parsed) bool {
-	path := c.settings.path(".release")
+	return c.asked(".release", a)
+}
+
+// abandoned tells whether the broker gave the assignment's job up: it is gone from Forgejo
+// (its run deleted or cancelled) or ended there while the runner still runs it.
+func (c *Cycle) abandoned(a provider.Parsed) bool {
+	return c.asked(".abandon", a)
+}
+
+// asked tells whether the broker's request file of that suffix names the assignment (the
+// file is taken either way).
+func (c *Cycle) asked(suffix string, a provider.Parsed) bool {
+	path := c.settings.path(suffix)
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return false
 	}
 	_ = os.Remove(path)
 	return strings.TrimSpace(string(data)) == a.ID
+}
+
+// noteTask reads the task the runner took and its repository, until it knows them.
+func (c *Cycle) noteTask() {
+	source, ok := c.system.(TaskSource)
+	if !ok || c.task != 0 {
+		return
+	}
+	if task, repo := source.Task(); task != 0 {
+		c.task, c.repo = task, repo
+		c.write()
+	}
 }
 
 // Serve starts the assigned runner and waits for its job to end; false when the runner
@@ -308,6 +344,19 @@ func (c *Cycle) watch(a provider.Parsed, started, jobSince time.Time) bool {
 		if jobSince.IsZero() && c.system.Busy() {
 			jobSince = now
 			c.jobStarted()
+		}
+		if !jobSince.IsZero() {
+			c.noteTask()
+		}
+		if c.abandoned(a) {
+			// The broker found the job gone from Forgejo: no one waits for what it makes.
+			if jobSince.IsZero() {
+				c.log.Info("stops its runner, which has no job", "why", "its job is gone from Forgejo")
+			} else {
+				c.log.Warn("stops its runner: its job is gone from Forgejo", "task", c.task, "repo", c.repo)
+			}
+			cut = true
+			break
 		}
 		if jobSince.IsZero() {
 			why := ""
@@ -403,6 +452,8 @@ type savedState struct {
 	ServedSince   int64              `json:"served_since"`
 	JobSince      int64              `json:"job_since"`
 	UnusedMinutes float64            `json:"unused_minutes"`
+	Task          int64              `json:"task"`
+	Repo          string             `json:"repo"`
 	CPUAtJob      [2]int64           `json:"cpu_at_job"`
 	CPUOK         bool               `json:"cpu_ok"`
 	Held          bool               `json:"held"`
@@ -447,6 +498,7 @@ func (c *Cycle) Resume() bool {
 		jobSince = time.Unix(old.JobSince, 0)
 	}
 	c.cpuAtJob, c.cpuOK = old.CPUAtJob, old.CPUOK
+	c.task, c.repo = old.Task, old.Repo
 	c.assignment = a.ID
 	if c.system.RunnerActive() {
 		c.log.Info("took its runner up again", "assignment", a.ID, "running", !jobSince.IsZero())
@@ -489,6 +541,7 @@ func (c *Cycle) finish(a provider.Parsed, jobSince, ended time.Time) {
 	}
 	c.last = last
 	c.assignment, c.servedSince, c.jobSince = "", time.Time{}, time.Time{}
+	c.task, c.repo = 0, ""
 	c.write()
 }
 
@@ -531,6 +584,8 @@ func (c *Cycle) write() {
 		"served_since":       unix(c.servedSince),
 		"job_since":          unix(c.jobSince),
 		"unused_minutes":     c.unusedMinutes,
+		"task":               c.task,
+		"repo":               c.repo,
 		"cpu_at_job":         c.cpuAtJob,
 		"cpu_ok":             c.cpuOK,
 		"held":               c.held,

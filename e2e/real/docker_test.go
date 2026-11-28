@@ -137,4 +137,7 @@ provider:
 			t.Fatal(err)
 		}
 	}, resume)
+
+	// A job whose run is deleted while it runs is abandoned: its slot is ready again.
+	goneRun(t, b, logs, slots.Cycles)
 }
