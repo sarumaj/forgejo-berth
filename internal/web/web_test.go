@@ -5,6 +5,7 @@ package web
 import (
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -58,14 +59,16 @@ func get(t *testing.T, path string, src Source) *httptest.ResponseRecorder {
 }
 
 func TestThePageShowsTheLook(t *testing.T) {
-	body := get(t, "/", fixed{sample(), true}).Body.String()
+	state := sample()
+	now := strconv.FormatInt(state.LastTick, 10)
+	body := get(t, "/", fixed{state, true}).Body.String()
 	for _, want := range []string{
-		"<!doctype html>", `http-equiv="refresh" content="10"`,
-		"last look 3 s ago, next in 7 s",
+		"<!doctype html>", `<noscript><meta http-equiv="refresh" content="10"></noscript>`,
+		`last look <span data-ago="` + now + `">3 s ago</span>, next <span data-until="`,
 		"Memory reserved: 4.4 GiB of 5.9 GiB", "width:75%",
 		"a: running · alice/app", "not answering",
 		`<a href="https://forgejo.example.org/bob/%3Csite%3E/actions">bob/&lt;site&gt;</a> · e2e`,
-		"memory: needs 3600 MiB, 1500 MiB free", "Holds a host in 7 min.", `<details data-job="2">`,
+		"memory: needs 3600 MiB, 1500 MiB free", ">in 7 min</span>.", `<details data-job="2">`,
 		"and 4 more", `<span class="berth-badge berth-bad">over</span>`,
 		"assigned 3 · learned 1",
 	} {
@@ -95,7 +98,7 @@ func TestThePanelIsAFragment(t *testing.T) {
 
 func TestAnEmptyLook(t *testing.T) {
 	body := get(t, "/", fixed{broker.State{}, false}).Body.String()
-	for _, want := range []string{"last look never", "No job waits.", "No runner is out.", "Nothing learned yet."} {
+	for _, want := range []string{`<span data-ago="0">never</span>`, "No job waits.", "No runner is out.", "Nothing learned yet."} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q", want)
 		}
@@ -108,5 +111,43 @@ func TestDurations(t *testing.T) {
 		if got := duration(s); got != want {
 			t.Errorf("duration(%v) = %q, want %q", s, got, want)
 		}
+	}
+}
+
+func TestTheSectionsAreTabs(t *testing.T) {
+	body := get(t, "/panel", fixed{sample(), true}).Body.String()
+	for _, want := range []string{
+		`id="berth-tab-hosts" checked>`, `<label for="berth-tab-jobs">Waiting jobs <span class="berth-badge">1</span></label>`,
+		`<section class="berth-pane berth-pane-learned">`,
+		// The script that counts the times and reads the panel again.
+		"document.currentScript.closest", "root.dataset.berthSrc",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the panel lacks %q", want)
+		}
+	}
+	// One page needs no pager.
+	if strings.Contains(body, "berth-pager\"") {
+		t.Error("a table of one page has a pager")
+	}
+}
+
+func TestLongTablesArePaged(t *testing.T) {
+	state := sample()
+	for i := range 25 {
+		state.Recent = append(state.Recent, broker.RunState{Repo: "alice/app", Name: "test " + strconv.Itoa(i), Host: "ci-1"})
+	}
+	body := get(t, "/panel", fixed{state, true}).Body.String()
+	for _, want := range []string{
+		`id="berth-learned-p1" aria-label="page 1" checked>`, `id="berth-learned-p3" aria-label="page 3">`,
+		"#berth-learned-p2:checked~.berth-scroll tbody>tr:not(:nth-child(n+11):nth-child(-n+20)){display:none}",
+		`<label for="berth-learned-p3">3</label><span class="berth-muted">26 in all, 10 a page</span>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the panel lacks %q", want)
+		}
+	}
+	if strings.Contains(body, "berth-learned-p4") || strings.Contains(body, "berth-jobs-p1") {
+		t.Error("a page too many")
 	}
 }

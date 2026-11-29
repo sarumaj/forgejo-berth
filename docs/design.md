@@ -790,20 +790,26 @@ logs that it would.
   `features` and `slots` (as the host reported them: `container`, `state`, `assignment`,
   `paused`, `running_repo`, `running_task`), `assignments` without tokens (with the first three
   of their `candidates` and `candidate_count`), `jobs` (each waiting job and its
-  [decision](#decisions)), `recent` (the last 20 runs learned), `counts`, `estimates`,
+  [decision](#decisions)), `recent` (the last 100 runs learned), `counts`, `estimates`,
   `jobs_learned`,
   `backoffs` (each job counted: `job_id`, `run_id`, `repo`, `name`, `unused`, `backed_off`,
   `until`), and `cycles`, the broker's own cycles as their metrics show them). The same
   document can be written to `state_file` atomically, for tools that read files, and the
   metrics to `metrics_file` (a node_exporter textfile collector's `.prom` file).
 - `GET /healthz`: 200 while the last look is younger than three intervals.
-- `GET /`: a status page rendered from the state on the server (`html/template`, embedded, no
-  JavaScript, reloaded each interval with a meta refresh), and `GET /panel`, its body alone for
-  another page to embed. Its colours are custom properties (`--berth-fg`, `--berth-muted`,
-  `--berth-border`, `--berth-surface`, `--berth-accent`, `--berth-ok`, `--berth-warn`,
-  `--berth-bad`, `--berth-radius`): the page sets them for light and dark, an embedding page
-  to its theme's; unset, each falls back to one that reads on either. Repository names link to
-  their Actions on `forgejo.web_url`. Neither is cached (`Cache-Control: no-store`).
+- `GET /`: a status page rendered from the state on the server (`html/template`, embedded),
+  and `GET /panel`, its body alone for another page to embed. Its sections are tabs and its
+  tables have pages of 10 rows, both radio buttons and CSS, so that they work where the panel
+  is inserted as HTML. The panel's inline script counts its times (`data-ago`, `data-until`,
+  `data-elapsed`: Unix seconds) each second and reads the panel again a second after the next
+  look, from its container's `data-berth-src`, keeping the radio buttons checked and the
+  details open; an embedding page runs that script after inserting the panel. Without
+  JavaScript, the status page reloads itself each interval (a meta refresh in `<noscript>`).
+  Its colours are custom properties (`--berth-fg`, `--berth-muted`, `--berth-border`,
+  `--berth-surface`, `--berth-accent`, `--berth-on-accent`, `--berth-ok`, `--berth-warn`,
+  `--berth-bad`, `--berth-radius`, and `--berth-font-size`): the page sets them for light and
+  dark, an embedding page to its theme's; unset, each falls back to one that reads on either.
+  Repository names link to their Actions on `forgejo.web_url`. Neither is cached (`Cache-Control: no-store`).
 - Logs: `log/slog`, text or JSON (`log.format`), one line per decision.
 
 ## Security
