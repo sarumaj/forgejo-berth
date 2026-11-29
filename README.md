@@ -436,20 +436,25 @@ default `state_dir` is under `/run`: a pause there does not survive the host's r
   on an SSH host the cycle writes them to a node_exporter textfile directory when one is set
   (`textfile_dir`); with the `docker` and `incus` providers they are part of the broker's
   metrics (and `metrics_file`), with a `host` label.
-- `GET /`: the status page, rendered from the state of the last look and reloaded every
-  interval: the hosts (memory and cores reserved of their budget, each slot's state and the
-  repository it runs), each waiting job with its estimate, what its runner reserves and what the
-  last look decided for it (a runner starting, a runner on its way, waiting, holding a host,
-  backed off, no runner), with the reason each host does not fit it, the runners out, the runs
-  learned last with their peak against what was reserved, and when the next look comes. No
-  JavaScript.
+- `GET /`: the status page, rendered from the state of the last look, in tabs: the hosts
+  (memory and cores reserved of their budget, each slot's state and the repository it runs),
+  each waiting job with its estimate, what its runner reserves and what the last look decided
+  for it (a runner starting, a runner on its way, waiting, holding a host, backed off, no
+  runner), with the reason each host does not fit it, the runners out, and the last 100 runs
+  learned with their peak against what was reserved; above them, when the next look comes. A
+  table longer than 10 rows has pages. The tabs and pages are CSS alone; a small inline script
+  counts the times each second and reads the panel again after each look, the tab, pages and
+  details kept. Without JavaScript the page reloads itself each interval.
 - `GET /panel`: the page's body alone, for another page to embed (for example Forgejo's own,
   through its custom templates). Its colours are CSS custom properties the embedding page may set
   to its theme's: `--berth-fg`, `--berth-muted`, `--berth-border`, `--berth-surface`,
-  `--berth-accent`, `--berth-ok`, `--berth-warn`, `--berth-bad`, `--berth-radius`. Unset, each
-  falls back to a colour that reads on a light and a dark page. A job's `<details>` (why each
-  host does not fit it) has `data-job` (its id), for a page that reloads the panel to keep it
-  open.
+  `--berth-accent`, `--berth-on-accent` (text on the accent), `--berth-ok`, `--berth-warn`,
+  `--berth-bad`, `--berth-radius`, and its size `--berth-font-size` (default `1rem`). Unset, each
+  colour falls back to one that reads on a light and a dark page. Its script keeps it current:
+  the embedding page sets `data-berth-src` on the panel's container to the URL it reads the
+  panel from (default `panel`, beside the status page) and, since a script inserted as HTML does
+  not run, runs the panel's `<script>` after inserting it (a new `script` element with its
+  text).
 - `GET /state`: the hosts' reachability, reservations, budgets and slots, the assignments (no
   tokens) with the first jobs each may take, the waiting jobs with the last look's decisions
   (`jobs`), the runs learned last (`recent`), the counters and the estimates' sources, the jobs'

@@ -9,34 +9,54 @@ each falls back to one that suits a light or a dark page alike. */ -}}
 --b-surface:var(--berth-surface,color-mix(in srgb,currentColor 4%,transparent));
 --b-accent:var(--berth-accent,#4183c4);--b-ok:var(--berth-ok,#21ba45);--b-warn:var(--berth-warn,#f2711c);
 --b-bad:var(--berth-bad,#db2828);--b-radius:var(--berth-radius,6px);
-color:var(--b-fg);font:inherit;line-height:1.45;display:grid;gap:1.25rem}
+color:var(--b-fg);font:inherit;font-size:var(--berth-font-size,1rem);line-height:1.5;display:grid;gap:1.25rem}
 .berth *{box-sizing:border-box}
-.berth h2{font-size:1.05rem;margin:0 0 .5rem;font-weight:600}
 .berth a{color:var(--b-accent);text-decoration:none}.berth a:hover{text-decoration:underline}
 .berth .berth-muted{color:var(--b-muted)}
 .berth .berth-summary{display:flex;flex-wrap:wrap;gap:.5rem 1.5rem;align-items:baseline}
-.berth .berth-summary b{font-size:1.25rem;font-variant-numeric:tabular-nums}
-.berth .berth-hosts{display:grid;gap:.75rem;grid-template-columns:repeat(auto-fill,minmax(16rem,1fr))}
-.berth .berth-card{border:1px solid var(--b-border);border-radius:var(--b-radius);background:var(--b-surface);padding:.75rem}
+.berth .berth-summary b{font-size:1.5em;font-variant-numeric:tabular-nums}
+.berth .berth-hosts{display:grid;gap:1rem;grid-template-columns:repeat(auto-fill,minmax(18rem,1fr))}
+.berth .berth-card{border:1px solid var(--b-border);border-radius:var(--b-radius);background:var(--b-surface);padding:1rem}
 .berth .berth-card header{display:flex;justify-content:space-between;align-items:baseline;gap:.5rem;margin-bottom:.5rem}
 .berth .berth-bar{height:.5rem;border-radius:999px;background:var(--b-border);overflow:hidden;margin:.25rem 0 .5rem}
 .berth .berth-bar span{display:block;height:100%;background:var(--b-accent)}
 .berth .berth-bar.berth-full span{background:var(--b-warn)}
 .berth .berth-slots{display:flex;flex-wrap:wrap;gap:.25rem;margin-top:.5rem}
 .berth .berth-badge{display:inline-block;border:1px solid var(--b-border);border-radius:999px;padding:0 .5rem;
-font-size:.8em;white-space:nowrap;color:var(--b-fg)}
+font-size:.85em;white-space:nowrap;color:var(--b-fg)}
 .berth .berth-ok{border-color:var(--b-ok);color:var(--b-ok)}
 .berth .berth-warn{border-color:var(--b-warn);color:var(--b-warn)}
 .berth .berth-bad{border-color:var(--b-bad);color:var(--b-bad)}
 .berth .berth-accent{border-color:var(--b-accent);color:var(--b-accent)}
 .berth .berth-scroll{overflow-x:auto}
-.berth table{width:100%;border-collapse:collapse;font-size:.9em}
-.berth th,.berth td{text-align:left;padding:.35rem .5rem;border-bottom:1px solid var(--b-border);vertical-align:top}
+.berth table{width:100%;border-collapse:collapse}
+.berth th,.berth td{text-align:left;padding:.5rem .625rem;border-bottom:1px solid var(--b-border);vertical-align:top}
 .berth th{font-weight:600;color:var(--b-muted);white-space:nowrap}
 .berth th.berth-num,.berth td.berth-num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .berth details summary{cursor:pointer}
 .berth details ul{margin:.25rem 0 0;padding-left:1.25rem}
 .berth .berth-empty{color:var(--b-muted);margin:0}
+.berth .berth-box{position:relative}
+.berth .berth-radio{position:absolute;top:0;left:0;width:1px;height:1px;margin:0;opacity:0;pointer-events:none}
+.berth .berth-tablist{display:flex;flex-wrap:wrap;gap:.25rem;border-bottom:1px solid var(--b-border);margin-bottom:1rem}
+.berth .berth-tablist label{cursor:pointer;padding:.5rem .875rem;margin-bottom:-1px;border-bottom:2px solid transparent;
+color:var(--b-muted);font-weight:600;display:inline-flex;gap:.5rem;align-items:center}
+.berth .berth-tablist label:hover{color:var(--b-fg)}
+.berth .berth-tablist .berth-badge{font-weight:400}
+.berth .berth-pane{display:none}
+#berth-tab-hosts:checked~.berth-pane-hosts,#berth-tab-jobs:checked~.berth-pane-jobs,
+#berth-tab-runners:checked~.berth-pane-runners,#berth-tab-learned:checked~.berth-pane-learned{display:block}
+#berth-tab-hosts:checked~.berth-tablist [for=berth-tab-hosts],#berth-tab-jobs:checked~.berth-tablist [for=berth-tab-jobs],
+#berth-tab-runners:checked~.berth-tablist [for=berth-tab-runners],
+#berth-tab-learned:checked~.berth-tablist [for=berth-tab-learned]{color:var(--b-fg);border-bottom-color:var(--b-accent)}
+#berth-tab-hosts:focus-visible~.berth-tablist [for=berth-tab-hosts],#berth-tab-jobs:focus-visible~.berth-tablist [for=berth-tab-jobs],
+#berth-tab-runners:focus-visible~.berth-tablist [for=berth-tab-runners],
+#berth-tab-learned:focus-visible~.berth-tablist [for=berth-tab-learned]{outline:2px solid var(--b-accent);outline-offset:-2px}
+.berth .berth-pager{display:flex;flex-wrap:wrap;align-items:center;gap:.25rem;margin-top:.75rem}
+.berth .berth-pager label{cursor:pointer;min-width:2.25em;text-align:center;padding:.125rem .5rem;
+border:1px solid var(--b-border);border-radius:var(--b-radius);font-variant-numeric:tabular-nums}
+.berth .berth-pager label:hover{border-color:var(--b-accent)}
+.berth .berth-pager .berth-muted{margin-left:.5rem}
 </style>
 <section class="berth-summary">
   {{if not .Healthy}}<span class="berth-badge berth-bad">no recent look</span>{{end}}
@@ -44,11 +64,22 @@ font-size:.8em;white-space:nowrap;color:var(--b-fg)}
   <span><b>{{len .State.Assignments}}</b> runners</span>
   <span><b>{{.State.Waiting}}</b> waiting{{if .State.Unservable}} <span class="berth-muted">({{.State.Unservable}} no runner may take)</span>{{end}}</span>
   <span><b>{{.State.JobsLearned}}</b> jobs learned</span>
-  <span class="berth-muted">last look {{ago .State.LastTick .Now}}{{if .State.NextTick}}, next {{until .State.NextTick .Now}}{{end}}</span>
+  <span class="berth-muted">last look <span data-ago="{{.State.LastTick}}">{{ago .State.LastTick .Now}}</span>{{if .State.NextTick}}, next <span data-until="{{.State.NextTick}}">{{until .State.NextTick .Now}}</span>{{end}}<span data-berth-status></span></span>
 </section>
 
-<section>
-  <h2>Hosts</h2>
+<div class="berth-box">
+<input type="radio" class="berth-radio" name="berth-tab" id="berth-tab-hosts" checked>
+<input type="radio" class="berth-radio" name="berth-tab" id="berth-tab-jobs">
+<input type="radio" class="berth-radio" name="berth-tab" id="berth-tab-runners">
+<input type="radio" class="berth-radio" name="berth-tab" id="berth-tab-learned">
+<div class="berth-tablist">
+  <label for="berth-tab-hosts">Hosts <span class="berth-badge">{{len .Hosts}}</span></label>
+  <label for="berth-tab-jobs">Waiting jobs <span class="berth-badge">{{len .State.Jobs}}</span></label>
+  <label for="berth-tab-runners">Runners <span class="berth-badge">{{len .State.Assignments}}</span></label>
+  <label for="berth-tab-learned">Recently learned <span class="berth-badge">{{len .State.Recent}}</span></label>
+</div>
+
+<section class="berth-pane berth-pane-hosts">
   <div class="berth-hosts">
   {{range .Hosts}}
     <article class="berth-card">
@@ -73,21 +104,22 @@ font-size:.8em;white-space:nowrap;color:var(--b-fg)}
   </div>
 </section>
 
-<section>
-  <h2>Waiting jobs</h2>
+<section class="berth-pane berth-pane-jobs">
   {{if .State.Jobs}}
+  <div class="berth-box">
+  {{pagerInputs "jobs" (len .State.Jobs)}}
   <div class="berth-scroll"><table>
     <thead><tr><th>Job</th><th class="berth-num">Waited</th><th class="berth-num">Estimate</th><th class="berth-num">Reserves</th><th>Decision</th></tr></thead>
     <tbody>
     {{range .State.Jobs}}
       <tr>
         <td>{{repoLink $.State.ForgejoURL .Repo}} · {{.Name}}<br><span class="berth-muted">{{join .RunsOn ", "}}</span></td>
-        <td class="berth-num">{{duration .WaitedSeconds}}</td>
+        <td class="berth-num"><span data-elapsed="{{since $.Now .WaitedSeconds}}">{{duration .WaitedSeconds}}</span></td>
         <td class="berth-num">{{if .EstimateMiB}}{{mib .EstimateMiB}}<br><span class="berth-muted">from {{.EstimateSource}}</span>{{else}}<span class="berth-muted">unknown</span>{{end}}</td>
         <td class="berth-num">{{if .Exclusive}}a host alone{{else if .ReserveMiB}}{{mib .ReserveMiB}}{{end}}{{if .Cores}}<br><span class="berth-muted">{{printf "%.1f" .Cores}} cores</span>{{end}}</td>
         <td>
           <span class="berth-badge {{outcomeClass .Outcome}}">{{outcomeName .Outcome}}</span>
-          {{.Reason}}{{if .StarveIn}} <span class="berth-muted">Holds a host in {{duration .StarveIn}}.</span>{{end}}
+          {{.Reason}}{{if .StarveIn}} <span class="berth-muted">Holds a host <span data-until="{{since $.Now (neg .StarveIn)}}">in {{duration .StarveIn}}</span>.</span>{{end}}
           {{if .Hosts}}<details data-job="{{.ID}}"><summary class="berth-muted">Why not each host</summary><ul>
             {{range $host, $why := .Hosts}}<li><strong>{{$host}}</strong>: {{$why}}</li>{{end}}
           </ul></details>{{end}}
@@ -96,12 +128,15 @@ font-size:.8em;white-space:nowrap;color:var(--b-fg)}
     {{end}}
     </tbody>
   </table></div>
+  {{pagerLinks "jobs" (len .State.Jobs)}}
+  </div>
   {{else}}<p class="berth-empty">No job waits.</p>{{end}}
 </section>
 
-<section>
-  <h2>Runners</h2>
+<section class="berth-pane berth-pane-runners">
   {{if .State.Assignments}}
+  <div class="berth-box">
+  {{pagerInputs "runners" (len .State.Assignments)}}
   <div class="berth-scroll"><table>
     <thead><tr><th>Slot</th><th>Scope</th><th class="berth-num">Started</th><th class="berth-num">Reserves</th><th>Jobs it may take</th></tr></thead>
     <tbody>
@@ -109,19 +144,22 @@ font-size:.8em;white-space:nowrap;color:var(--b-fg)}
       <tr>
         <td>{{.Host}}/{{.Container}}</td>
         <td>{{.Scope}}<br><span class="berth-muted">{{join .Labels ", "}}</span></td>
-        <td class="berth-num">{{ago .Since $.Now}}</td>
+        <td class="berth-num"><span data-ago="{{.Since}}">{{ago .Since $.Now}}</span></td>
         <td class="berth-num">{{if .Exclusive}}the host{{else}}{{mib .ReserveMiB}}{{end}}{{if .ReserveCores}}<br><span class="berth-muted">{{printf "%.1f" .ReserveCores}} cores</span>{{end}}</td>
         <td>{{range $i, $j := .Candidates}}{{if $i}}, {{end}}{{repoLink $.State.ForgejoURL $j.Repo}} · {{$j.Name}}{{end}}{{if gt .CandidateCount (len .Candidates)}} <span class="berth-muted">and {{minus .CandidateCount (len .Candidates)}} more</span>{{end}}</td>
       </tr>
     {{end}}
     </tbody>
   </table></div>
+  {{pagerLinks "runners" (len .State.Assignments)}}
+  </div>
   {{else}}<p class="berth-empty">No runner is out.</p>{{end}}
 </section>
 
-<section>
-  <h2>Recently learned</h2>
+<section class="berth-pane berth-pane-learned">
   {{if .State.Recent}}
+  <div class="berth-box">
+  {{pagerInputs "learned" (len .State.Recent)}}
   <div class="berth-scroll"><table>
     <thead><tr><th>Job</th><th>Host</th><th class="berth-num">Ended</th><th class="berth-num">Took</th><th class="berth-num">Peak</th><th class="berth-num">Reserved</th></tr></thead>
     <tbody>
@@ -129,7 +167,7 @@ font-size:.8em;white-space:nowrap;color:var(--b-fg)}
       <tr>
         <td>{{repoLink $.State.ForgejoURL .Repo}} · {{.Name}}</td>
         <td>{{.Host}}</td>
-        <td class="berth-num">{{ago .At $.Now}}</td>
+        <td class="berth-num"><span data-ago="{{.At}}">{{ago .At $.Now}}</span></td>
         <td class="berth-num">{{duration .Seconds}}</td>
         <td class="berth-num">{{mib .PeakMiB}}{{if .CPUCores}}<br><span class="berth-muted">{{printf "%.1f" .CPUCores}} cores</span>{{end}}</td>
         <td class="berth-num">{{if .ReservedMiB}}{{mib .ReservedMiB}}{{if gt .PeakMiB .ReservedMiB}} <span class="berth-badge berth-bad">over</span>{{end}}{{else}}<span class="berth-muted">the host</span>{{end}}</td>
@@ -137,12 +175,94 @@ font-size:.8em;white-space:nowrap;color:var(--b-fg)}
     {{end}}
     </tbody>
   </table></div>
+  {{pagerLinks "learned" (len .State.Recent)}}
+  </div>
   {{else}}<p class="berth-empty">Nothing learned yet.</p>{{end}}
 </section>
+</div>
 
 <section class="berth-muted">
   Events since the start:
   {{range $i, $e := .Events}}{{if $i}} · {{end}}{{$e.Name}} {{$e.Count}}{{end}}
 </section>
+<script>
+// The panel keeps itself current, in this page or a host page that embeds it (which runs
+// this script again after inserting the panel, as scripts inserted as HTML do not run):
+// the times count each second, and after the broker's next look the panel is read again
+// from its container's data-berth-src (default "panel", beside the status page), the tab,
+// the tables' pages and the details opened kept. Without scripts the times stand still
+// (the status page reloads itself, see page.html).
+"use strict";
+(() => {
+  const berth = document.currentScript.closest(".berth");
+  const root = berth.parentElement;
+  clearInterval(root.berthTicker);
+  clearTimeout(root.berthTimer);
+  const duration = (seconds) => {
+    const s = Math.max(0, Math.round(seconds));
+    if (s < 90) return `${s} s`;
+    if (s < 90 * 60) return `${Math.floor((s + 30) / 60)} min`;
+    if (s < 48 * 3600) return `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`;
+    return `${Math.floor((s + 43200) / 86400)} d`;
+  };
+  const tick = () => {
+    const now = Date.now() / 1000;
+    for (const e of berth.querySelectorAll("[data-ago]")) {
+      const t = Number(e.dataset.ago);
+      e.textContent = t ? `${duration(now - t)} ago` : "never";
+    }
+    for (const e of berth.querySelectorAll("[data-elapsed]")) e.textContent = duration(now - Number(e.dataset.elapsed));
+    for (const e of berth.querySelectorAll("[data-until]")) {
+      const t = Number(e.dataset.until);
+      e.textContent = t > now ? `in ${duration(t - now)}` : "now";
+    }
+  };
+  const status = (text) => {
+    const e = berth.querySelector("[data-berth-status]");
+    if (e) e.textContent = text;
+  };
+  const read = async () => {
+    clearTimeout(root.berthTimer);
+    try {
+      const response = await fetch(root.dataset.berthSrc || "panel", { credentials: "same-origin", cache: "no-store" });
+      if (!response.ok) throw new Error(`${response.status}`);
+      const html = await response.text();
+      const checked = [...berth.querySelectorAll("input:checked")].map((i) => i.id);
+      const open = [...berth.querySelectorAll("details[open][data-job]")].map((d) => d.dataset.job);
+      const template = document.createElement("template");
+      template.innerHTML = html;
+      for (const id of checked) {
+        const input = template.content.getElementById(id);
+        if (input) input.checked = true;
+      }
+      for (const d of template.content.querySelectorAll("details[data-job]")) d.open = open.includes(d.dataset.job);
+      // A new script element runs, one parsed as HTML does not.
+      for (const old of template.content.querySelectorAll("script")) {
+        const run = document.createElement("script");
+        run.textContent = old.textContent;
+        old.replaceWith(run);
+      }
+      root.replaceChildren(template.content);
+    } catch (error) {
+      status(`; could not read the broker (${error.message}), trying again`);
+      later(15);
+    }
+  };
+  const later = (seconds) => {
+    clearTimeout(root.berthTimer);
+    if (!document.hidden) root.berthTimer = setTimeout(read, seconds * 1000);
+  };
+  // A second after the broker's next look, at least 5 and at most 60 seconds on.
+  const next = Number(berth.dataset.nextTick) - Date.now() / 1000 + 1;
+  later(Number.isFinite(next) ? Math.min(60, Math.max(5, next)) : 10);
+  tick();
+  root.berthTicker = setInterval(tick, 1000);
+  // A hidden tab reads nothing; shown again, it reads at once.
+  if (!root.berthVisibility) {
+    root.berthVisibility = true;
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) read(); });
+  }
+})();
+</script>
 </div>
 {{- end}}

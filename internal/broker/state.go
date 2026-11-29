@@ -131,7 +131,7 @@ type RunState struct {
 }
 
 // recentRuns are the runs the state shows.
-const recentRuns = 20
+const recentRuns = 100
 
 // BackoffState is a job's back-off as the state shows it.
 type BackoffState struct {
