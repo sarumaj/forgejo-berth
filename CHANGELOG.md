@@ -6,6 +6,12 @@ Unreleased section.
 
 ## Unreleased
 
+## 0.6.0 - 2026-11-29
+
+### Added
+
+- the status page in tabs, with paged tables, a larger font and live times
+
 ## 0.5.0 - 2026-11-29
 
 ### Added
