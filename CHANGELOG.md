@@ -6,6 +6,13 @@ Unreleased section.
 
 ## Unreleased
 
+## 0.5.0 - 2026-11-29
+
+### Added
+
+- name the job of a decision's details in the panel
+- a status page with the scheduler's decisions
+
 ## 0.4.2 - 2026-11-28
 
 ### Fixed
