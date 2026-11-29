@@ -253,3 +253,26 @@ func TestAnOlderDatabaseGetsTheCPUColumns(t *testing.T) {
 		t.Fatal("the migrated database does not keep CPU figures")
 	}
 }
+
+func TestRecentRunsComeNewestFirst(t *testing.T) {
+	h, err := Open(filepath.Join(t.TempDir(), "h.sqlite"), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	for i, name := range []string{"old", "new", "middle"} {
+		at := map[string]float64{"old": 100, "middle": 200, "new": 300}[name]
+		if err := h.Record(Run{Repo: "a/b", Name: name, Family: name, At: at, PeakMiB: 100 * (i + 1),
+			ReservedMiB: 500, Seconds: 60, Host: "ci-1", CPUCores: 1.5, CPUPressure: 0.1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runs, err := h.Recent(2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(runs) != 2 || runs[0].Name != "new" || runs[1].Name != "middle" || runs[0].PeakMiB != 200 ||
+		runs[0].CPUCores != 1.5 {
+		t.Fatalf("recent %+v", runs)
+	}
+}

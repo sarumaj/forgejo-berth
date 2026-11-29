@@ -192,8 +192,22 @@ func TestANewJobGetsItsOwnersRunnerOnAHostAlone(t *testing.T) {
 		t.Fatalf("assigned %v %#v", h.slots.where, h.slots.assigned)
 	}
 	state := h.Snapshot()
-	if state.Hosts["ci-1"] != (HostState{Reachable: true, ReservedMiB: 6000}) {
+	wantHost := HostState{Reachable: true, ReservedMiB: 6000, MemoryMiB: 6000, Features: []string{"gpu"},
+		Slots: []SlotState{{Container: "ci", State: provider.Ready}}}
+	if !reflect.DeepEqual(state.Hosts["ci-1"], wantHost) {
 		t.Fatalf("state %+v", state.Hosts)
+	}
+	wantJob := JobState{JobRef: JobRef{ID: 7, RunID: 70, Repo: "alice/app", Name: "test"},
+		RunsOn: []string{"ubuntu-latest"}, EstimateSource: "none", Outcome: Placed,
+		Reason: "a runner starts on ci-1/ci", Host: "ci-1", Container: "ci", ReserveMiB: 6000, Exclusive: true}
+	if len(state.Jobs) != 1 || !reflect.DeepEqual(state.Jobs[0], wantJob) {
+		t.Fatalf("jobs %+v", state.Jobs)
+	}
+	if a := state.Assignments; len(a) != 1 || a[0].CandidateCount != 1 || a[0].Candidates[0].ID != 7 {
+		t.Fatalf("assignments %+v", a)
+	}
+	if state.NextTick <= state.LastTick || state.IntervalSeconds == 0 {
+		t.Fatalf("next tick %d, last %d", state.NextTick, state.LastTick)
 	}
 	data, _ := json.Marshal(state)
 	if strings.Contains(string(data), "secret-token") || strings.Contains(h.logs.String(), "secret-token") {

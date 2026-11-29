@@ -1,0 +1,148 @@
+{{define "panel" -}}
+{{- /* The status as a fragment: the page's body, and what a host page embeds (GET /panel).
+Its colours are the --berth-* custom properties, which the host page may set to its theme's;
+each falls back to one that suits a light or a dark page alike. */ -}}
+<div class="berth" data-next-tick="{{.State.NextTick}}" data-interval="{{.State.IntervalSeconds}}">
+<style>
+.berth{--b-fg:var(--berth-fg,inherit);--b-muted:var(--berth-muted,color-mix(in srgb,currentColor 60%,transparent));
+--b-border:var(--berth-border,color-mix(in srgb,currentColor 18%,transparent));
+--b-surface:var(--berth-surface,color-mix(in srgb,currentColor 4%,transparent));
+--b-accent:var(--berth-accent,#4183c4);--b-ok:var(--berth-ok,#21ba45);--b-warn:var(--berth-warn,#f2711c);
+--b-bad:var(--berth-bad,#db2828);--b-radius:var(--berth-radius,6px);
+color:var(--b-fg);font:inherit;line-height:1.45;display:grid;gap:1.25rem}
+.berth *{box-sizing:border-box}
+.berth h2{font-size:1.05rem;margin:0 0 .5rem;font-weight:600}
+.berth a{color:var(--b-accent);text-decoration:none}.berth a:hover{text-decoration:underline}
+.berth .berth-muted{color:var(--b-muted)}
+.berth .berth-summary{display:flex;flex-wrap:wrap;gap:.5rem 1.5rem;align-items:baseline}
+.berth .berth-summary b{font-size:1.25rem;font-variant-numeric:tabular-nums}
+.berth .berth-hosts{display:grid;gap:.75rem;grid-template-columns:repeat(auto-fill,minmax(16rem,1fr))}
+.berth .berth-card{border:1px solid var(--b-border);border-radius:var(--b-radius);background:var(--b-surface);padding:.75rem}
+.berth .berth-card header{display:flex;justify-content:space-between;align-items:baseline;gap:.5rem;margin-bottom:.5rem}
+.berth .berth-bar{height:.5rem;border-radius:999px;background:var(--b-border);overflow:hidden;margin:.25rem 0 .5rem}
+.berth .berth-bar span{display:block;height:100%;background:var(--b-accent)}
+.berth .berth-bar.berth-full span{background:var(--b-warn)}
+.berth .berth-slots{display:flex;flex-wrap:wrap;gap:.25rem;margin-top:.5rem}
+.berth .berth-badge{display:inline-block;border:1px solid var(--b-border);border-radius:999px;padding:0 .5rem;
+font-size:.8em;white-space:nowrap;color:var(--b-fg)}
+.berth .berth-ok{border-color:var(--b-ok);color:var(--b-ok)}
+.berth .berth-warn{border-color:var(--b-warn);color:var(--b-warn)}
+.berth .berth-bad{border-color:var(--b-bad);color:var(--b-bad)}
+.berth .berth-accent{border-color:var(--b-accent);color:var(--b-accent)}
+.berth .berth-scroll{overflow-x:auto}
+.berth table{width:100%;border-collapse:collapse;font-size:.9em}
+.berth th,.berth td{text-align:left;padding:.35rem .5rem;border-bottom:1px solid var(--b-border);vertical-align:top}
+.berth th{font-weight:600;color:var(--b-muted);white-space:nowrap}
+.berth th.berth-num,.berth td.berth-num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.berth details summary{cursor:pointer}
+.berth details ul{margin:.25rem 0 0;padding-left:1.25rem}
+.berth .berth-empty{color:var(--b-muted);margin:0}
+</style>
+<section class="berth-summary">
+  {{if not .Healthy}}<span class="berth-badge berth-bad">no recent look</span>{{end}}
+  {{if .State.Shadow}}<span class="berth-badge berth-warn">shadow mode: decides, does nothing</span>{{end}}
+  <span><b>{{len .State.Assignments}}</b> runners</span>
+  <span><b>{{.State.Waiting}}</b> waiting{{if .State.Unservable}} <span class="berth-muted">({{.State.Unservable}} no runner may take)</span>{{end}}</span>
+  <span><b>{{.State.JobsLearned}}</b> jobs learned</span>
+  <span class="berth-muted">last look {{ago .State.LastTick .Now}}{{if .State.NextTick}}, next {{until .State.NextTick .Now}}{{end}}</span>
+</section>
+
+<section>
+  <h2>Hosts</h2>
+  <div class="berth-hosts">
+  {{range .Hosts}}
+    <article class="berth-card">
+      <header>
+        <strong>{{.Name}}</strong>
+        {{if .Reachable}}<span class="berth-badge berth-ok">reachable</span>{{else}}<span class="berth-badge berth-bad">not answering</span>{{end}}
+      </header>
+      <div>Memory reserved: {{mib .ReservedMiB}} of {{mib .MemoryMiB}}</div>
+      <div class="berth-bar{{if ge .ReservedMiB .MemoryMiB}} berth-full{{end}}" role="img" aria-label="{{percent .ReservedMiB .MemoryMiB}}% reserved"><span style="width:{{percent .ReservedMiB .MemoryMiB}}%"></span></div>
+      {{if .CPUCores}}<div>Cores reserved: {{printf "%.1f" .ReservedCores}} of {{printf "%.1f" .CPUCores}}</div>{{end}}
+      {{if .MaxJobs}}<div class="berth-muted">At most {{.MaxJobs}} jobs at once</div>{{end}}
+      {{if .Features}}<div class="berth-muted">Features: {{join .Features ", "}}</div>{{end}}
+      <div class="berth-slots">
+      {{range .Slots}}
+        <span class="berth-badge {{slotClass .}}" title="{{.Assignment}}">{{.Container}}: {{if .Paused}}paused, {{end}}{{.State}}{{if .RunningRepo}} · {{.RunningRepo}}{{end}}</span>
+      {{else}}
+        <span class="berth-muted">no slots reported</span>
+      {{end}}
+      </div>
+    </article>
+  {{end}}
+  </div>
+</section>
+
+<section>
+  <h2>Waiting jobs</h2>
+  {{if .State.Jobs}}
+  <div class="berth-scroll"><table>
+    <thead><tr><th>Job</th><th class="berth-num">Waited</th><th class="berth-num">Estimate</th><th class="berth-num">Reserves</th><th>Decision</th></tr></thead>
+    <tbody>
+    {{range .State.Jobs}}
+      <tr>
+        <td>{{repoLink $.State.ForgejoURL .Repo}} · {{.Name}}<br><span class="berth-muted">{{join .RunsOn ", "}}</span></td>
+        <td class="berth-num">{{duration .WaitedSeconds}}</td>
+        <td class="berth-num">{{if .EstimateMiB}}{{mib .EstimateMiB}}<br><span class="berth-muted">from {{.EstimateSource}}</span>{{else}}<span class="berth-muted">unknown</span>{{end}}</td>
+        <td class="berth-num">{{if .Exclusive}}a host alone{{else if .ReserveMiB}}{{mib .ReserveMiB}}{{end}}{{if .Cores}}<br><span class="berth-muted">{{printf "%.1f" .Cores}} cores</span>{{end}}</td>
+        <td>
+          <span class="berth-badge {{outcomeClass .Outcome}}">{{outcomeName .Outcome}}</span>
+          {{.Reason}}{{if .StarveIn}} <span class="berth-muted">Holds a host in {{duration .StarveIn}}.</span>{{end}}
+          {{if .Hosts}}<details data-job="{{.ID}}"><summary class="berth-muted">Why not each host</summary><ul>
+            {{range $host, $why := .Hosts}}<li><strong>{{$host}}</strong>: {{$why}}</li>{{end}}
+          </ul></details>{{end}}
+        </td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table></div>
+  {{else}}<p class="berth-empty">No job waits.</p>{{end}}
+</section>
+
+<section>
+  <h2>Runners</h2>
+  {{if .State.Assignments}}
+  <div class="berth-scroll"><table>
+    <thead><tr><th>Slot</th><th>Scope</th><th class="berth-num">Started</th><th class="berth-num">Reserves</th><th>Jobs it may take</th></tr></thead>
+    <tbody>
+    {{range .State.Assignments}}
+      <tr>
+        <td>{{.Host}}/{{.Container}}</td>
+        <td>{{.Scope}}<br><span class="berth-muted">{{join .Labels ", "}}</span></td>
+        <td class="berth-num">{{ago .Since $.Now}}</td>
+        <td class="berth-num">{{if .Exclusive}}the host{{else}}{{mib .ReserveMiB}}{{end}}{{if .ReserveCores}}<br><span class="berth-muted">{{printf "%.1f" .ReserveCores}} cores</span>{{end}}</td>
+        <td>{{range $i, $j := .Candidates}}{{if $i}}, {{end}}{{repoLink $.State.ForgejoURL $j.Repo}} · {{$j.Name}}{{end}}{{if gt .CandidateCount (len .Candidates)}} <span class="berth-muted">and {{minus .CandidateCount (len .Candidates)}} more</span>{{end}}</td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table></div>
+  {{else}}<p class="berth-empty">No runner is out.</p>{{end}}
+</section>
+
+<section>
+  <h2>Recently learned</h2>
+  {{if .State.Recent}}
+  <div class="berth-scroll"><table>
+    <thead><tr><th>Job</th><th>Host</th><th class="berth-num">Ended</th><th class="berth-num">Took</th><th class="berth-num">Peak</th><th class="berth-num">Reserved</th></tr></thead>
+    <tbody>
+    {{range .State.Recent}}
+      <tr>
+        <td>{{repoLink $.State.ForgejoURL .Repo}} · {{.Name}}</td>
+        <td>{{.Host}}</td>
+        <td class="berth-num">{{ago .At $.Now}}</td>
+        <td class="berth-num">{{duration .Seconds}}</td>
+        <td class="berth-num">{{mib .PeakMiB}}{{if .CPUCores}}<br><span class="berth-muted">{{printf "%.1f" .CPUCores}} cores</span>{{end}}</td>
+        <td class="berth-num">{{if .ReservedMiB}}{{mib .ReservedMiB}}{{if gt .PeakMiB .ReservedMiB}} <span class="berth-badge berth-bad">over</span>{{end}}{{else}}<span class="berth-muted">the host</span>{{end}}</td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table></div>
+  {{else}}<p class="berth-empty">Nothing learned yet.</p>{{end}}
+</section>
+
+<section class="berth-muted">
+  Events since the start:
+  {{range $i, $e := .Events}}{{if $i}} · {{end}}{{$e.Name}} {{$e.Count}}{{end}}
+</section>
+</div>
+{{- end}}

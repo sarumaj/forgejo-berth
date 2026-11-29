@@ -116,6 +116,17 @@ type Broker struct {
 	// settled unused since the last look at the jobs.
 	backoffs map[int64]Backoff
 	unused   []Assignment
+	// decisions and seen are the last look's, for the state: why each job got a runner or
+	// not, and the slots the hosts that answered reported.
+	decisions []Decision
+	seen      []provider.Slot
+	estimates map[int64]jobEstimate
+}
+
+// jobEstimate is a waiting job's learned peak (0: none) and where it came from.
+type jobEstimate struct {
+	peakMiB int
+	source  string
 }
 
 // Options are the broker's collaborators besides the configuration.
@@ -241,13 +252,19 @@ func (b *Broker) Tick(ctx context.Context) error {
 	}
 	unservable := 0
 	sources := map[string]int{}
+	estimates := map[int64]jobEstimate{}
 	for _, j := range jobs {
 		if _, ok := Offered(j, b.cfg); !ok {
 			unservable++
 		}
-		_, source, _ := b.estimate(j, now)
+		peak, source, found := b.estimate(j, now)
 		sources[source]++
+		if !found {
+			peak = 0
+		}
+		estimates[j.ID] = jobEstimate{peak, source}
 	}
+	b.estimates = estimates
 	if now-b.prunedAt > pruneEvery {
 		forgotten, err := b.history.Prune(now - b.cfg.Estimate.RetentionDays*day)
 		if err != nil {
@@ -307,7 +324,17 @@ func (b *Broker) Tick(ctx context.Context) error {
 	if b.cfg.CPU.Overcommit > 0 {
 		cores = func(j Job) float64 { return b.cores(j, now) }
 	}
-	for _, p := range Schedule(active, answered, b.assignments(), reserve, b.cfg, waited, cores) {
+	placements, decisions := Explain(active, answered, b.assignments(), reserve, b.cfg, waited, cores)
+	for _, j := range held {
+		until := 0.0
+		if e, ok := b.backoffs[j.ID]; ok {
+			until = e.Until
+		}
+		decisions = append(decisions, Decision{Job: j, Waited: waited(j), Outcome: BackedOff,
+			Reason: fmt.Sprintf("its runners went unused; held back for %.0f s more", max(until-now, 0))})
+	}
+	b.decisions = decisions
+	for _, p := range placements {
 		for _, j := range held {
 			if Covers(Offer{Scope: p.Scope, Labels: p.Labels}, j) {
 				p.Candidates = append(p.Candidates, j)
@@ -315,6 +342,7 @@ func (b *Broker) Tick(ctx context.Context) error {
 		}
 		b.start(ctx, p, now)
 	}
+	b.seen = answered
 	b.publish(now, len(jobs), unservable, sources)
 	return nil
 }

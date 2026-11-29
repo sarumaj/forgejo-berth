@@ -4,6 +4,8 @@
 forgejo:
   url: https://forgejo.example.org
   admin_token_file: admin.token
+  # The instance as browsers reach it, for the status page's links (default: url).
+  # web_url: https://forgejo.example.org
 
 trusted:
   owners:
@@ -88,4 +90,6 @@ provider:
 history:
   path: /var/lib/forgejo-berth/history.sqlite
 
+# The status page (/, /panel), /state, /metrics and /healthz. The page and the state name
+# the repositories and jobs: keep it on loopback, or behind a proxy that signs people in.
 listen: 127.0.0.1:9877
