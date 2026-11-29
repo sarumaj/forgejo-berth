@@ -88,7 +88,7 @@ font-size:.8em;white-space:nowrap;color:var(--b-fg)}
         <td>
           <span class="berth-badge {{outcomeClass .Outcome}}">{{outcomeName .Outcome}}</span>
           {{.Reason}}{{if .StarveIn}} <span class="berth-muted">Holds a host in {{duration .StarveIn}}.</span>{{end}}
-          {{if .Hosts}}<details><summary class="berth-muted">Why not each host</summary><ul>
+          {{if .Hosts}}<details data-job="{{.ID}}"><summary class="berth-muted">Why not each host</summary><ul>
             {{range $host, $why := .Hosts}}<li><strong>{{$host}}</strong>: {{$why}}</li>{{end}}
           </ul></details>{{end}}
         </td>

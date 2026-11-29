@@ -447,7 +447,9 @@ default `state_dir` is under `/run`: a pause there does not survive the host's r
   through its custom templates). Its colours are CSS custom properties the embedding page may set
   to its theme's: `--berth-fg`, `--berth-muted`, `--berth-border`, `--berth-surface`,
   `--berth-accent`, `--berth-ok`, `--berth-warn`, `--berth-bad`, `--berth-radius`. Unset, each
-  falls back to a colour that reads on a light and a dark page.
+  falls back to a colour that reads on a light and a dark page. A job's `<details>` (why each
+  host does not fit it) has `data-job` (its id), for a page that reloads the panel to keep it
+  open.
 - `GET /state`: the hosts' reachability, reservations, budgets and slots, the assignments (no
   tokens) with the first jobs each may take, the waiting jobs with the last look's decisions
   (`jobs`), the runs learned last (`recent`), the counters and the estimates' sources, the jobs'

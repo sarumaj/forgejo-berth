@@ -65,7 +65,7 @@ func TestThePageShowsTheLook(t *testing.T) {
 		"Memory reserved: 4.4 GiB of 5.9 GiB", "width:75%",
 		"a: running · alice/app", "not answering",
 		`<a href="https://forgejo.example.org/bob/%3Csite%3E/actions">bob/&lt;site&gt;</a> · e2e`,
-		"memory: needs 3600 MiB, 1500 MiB free", "Holds a host in 7 min.",
+		"memory: needs 3600 MiB, 1500 MiB free", "Holds a host in 7 min.", `<details data-job="2">`,
 		"and 4 more", `<span class="berth-badge berth-bad">over</span>`,
 		"assigned 3 · learned 1",
 	} {
