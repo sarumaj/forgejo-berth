@@ -218,6 +218,30 @@ func (h *History) EstimateCores(repo, name, family string, since float64, runs i
 	return 0, "none", false, nil
 }
 
+// Recent returns the last runs learned, newest first; at most limit.
+func (h *History) Recent(limit int) ([]Run, error) {
+	cpu := "0, 0"
+	if h.cpu {
+		cpu = "COALESCE(cpu_cores, 0), COALESCE(cpu_pressure, 0)"
+	}
+	rows, err := h.db.Query("SELECT repo, name, family, at, peak_mib, reserved_mib, seconds, host, "+cpu+
+		" FROM runs ORDER BY at DESC LIMIT ?", limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var runs []Run
+	for rows.Next() {
+		var r Run
+		if err := rows.Scan(&r.Repo, &r.Name, &r.Family, &r.At, &r.PeakMiB, &r.ReservedMiB, &r.Seconds, &r.Host,
+			&r.CPUCores, &r.CPUPressure); err != nil {
+			return nil, err
+		}
+		runs = append(runs, r)
+	}
+	return runs, rows.Err()
+}
+
 // Prune forgets the runs older than before; it returns how many.
 func (h *History) Prune(before float64) (int64, error) {
 	if h.readOnly {

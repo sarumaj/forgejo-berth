@@ -1,0 +1,28 @@
+{{define "page" -}}
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="refresh" content="{{refresh .State.IntervalSeconds}}">
+<title>forgejo-berth</title>
+<style>
+:root{color-scheme:light dark;--berth-bg:#fff;--berth-fg:#1f2328;--berth-muted:#59636e;--berth-border:#d1d9e0;
+--berth-surface:#f6f8fa;--berth-accent:#0969da;--berth-ok:#1a7f37;--berth-warn:#9a6700;--berth-bad:#cf222e}
+@media (prefers-color-scheme:dark){:root{--berth-bg:#0d1117;--berth-fg:#e6edf3;--berth-muted:#9198a1;
+--berth-border:#3d444d;--berth-surface:#151b23;--berth-accent:#4493f8;--berth-ok:#3fb950;--berth-warn:#d29922;
+--berth-bad:#f85149}}
+body{margin:0;background:var(--berth-bg);color:var(--berth-fg);
+font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:72rem;margin:0 auto;padding:1.5rem 1rem 3rem}
+h1{font-size:1.4rem;margin:0 0 1rem}
+</style>
+</head>
+<body>
+<main>
+<h1>forgejo-berth</h1>
+{{template "panel" .}}
+</main>
+</body>
+</html>
+{{- end}}

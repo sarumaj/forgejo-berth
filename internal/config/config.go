@@ -83,6 +83,9 @@ type Config struct {
 // Forgejo is the instance and the admin token.
 type Forgejo struct {
 	URL string `yaml:"url"`
+	// WebURL is the instance as people's browsers reach it, for the status page's links
+	// (default: url; the broker may reach it at an address of its own).
+	WebURL string `yaml:"web_url"`
 	// AdminTokenFile holds a token with write:admin and read:repository.
 	AdminTokenFile string `yaml:"admin_token_file"`
 }
@@ -392,6 +395,9 @@ func (c *Config) defaults() {
 	setFloat(&c.StarveMinutes, 10)
 	if c.RunnerPrefix == "" {
 		c.RunnerPrefix = "berth-"
+	}
+	if c.Forgejo.WebURL == "" {
+		c.Forgejo.WebURL = c.Forgejo.URL
 	}
 	if c.Provider.Type == "" {
 		c.Provider.Type = ProviderSSH

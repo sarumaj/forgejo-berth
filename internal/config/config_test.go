@@ -29,6 +29,14 @@ func TestDefaults(t *testing.T) {
 		c.Provider.Type != "ssh" || c.Provider.SSH.Port != 22 || c.Provider.SSH.User != "berth" {
 		t.Fatalf("defaults %+v", c)
 	}
+	if c.Forgejo.WebURL != c.Forgejo.URL {
+		t.Fatalf("web_url %q, want url", c.Forgejo.WebURL)
+	}
+	behind := strings.Replace(minimal, "admin_token_file:", "web_url: https://f.example.org, admin_token_file:", 1)
+	c, err = Parse([]byte(behind))
+	if err != nil || c.Forgejo.WebURL != "https://f.example.org" {
+		t.Fatalf("web_url %q, %v", c.Forgejo.WebURL, err)
+	}
 }
 
 func TestBackoff(t *testing.T) {

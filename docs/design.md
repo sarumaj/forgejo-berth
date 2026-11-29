@@ -123,7 +123,7 @@ holds (left by a crash between registering and keeping).
 | `internal/provider/docker` | the docker provider: the Engine API client and a slot's system                                            |
 | `internal/provider/incus`  | the incus provider: the Incus API client and an API `Instance`                                            |
 | `internal/slot`            | the slot side: the forced command, the reset cycle (Incus), and the slot side run in the broker (`Local`) |
-| `internal/web`             | `/metrics`, `/state`, `/healthz`                                                                          |
+| `internal/web`             | the status page (`/`, `/panel`), `/metrics`, `/state`, `/healthz`                                         |
 
 ## Slot provider interface
 
@@ -656,6 +656,26 @@ A job that does not fit lets younger, smaller jobs go ahead until it has waited
 `starve_minutes` (10). Then it holds the fitting host with the most memory free: nothing new
 starts there until the job fits.
 
+### Decisions
+
+`Explain` is `Schedule` that also says, for each waiting job (oldest first), what it decided
+and why; the broker publishes it in the state (`jobs`). The outcomes:
+
+| Outcome      | When                                                                                 |
+| ------------ | ------------------------------------------------------------------------------------ |
+| `placed`     | a runner starts for it on the named slot                                             |
+| `claimed`    | a runner on its way, or one started at this look for a younger job, will take it     |
+| `waiting`    | no host fits it now; `starve_in_seconds` until it holds one                          |
+| `holding`    | it has starved and holds the named host                                              |
+| `unservable` | no runner may take its labels                                                        |
+| `backed_off` | its runners went unused (decided by the broker, outside `Explain`)                   |
+
+A waiting or holding job has, for each host, the first of the placement's checks that host
+fails, in the placement's order: a label it lacks, held for another job, no ready slot, a job
+has it alone, the job needs it alone while jobs run, `max_jobs`, the cores, the memory (with
+the reservation and what is free). A decision changes nothing: the placements are those of
+`Schedule`, which `Explain` returns too.
+
 ### Back-off
 
 Forgejo may list a job as waiting and still hand it to no runner: a run held by its concurrency
@@ -764,13 +784,26 @@ logs that it would.
   from their state files at every look, with the `host` label (a slot's name is the same on
   several hosts). `jobs_total` counts since the cycle started on an SSH host; a broker's cycle
   resumes its count from the state file. A shadow broker runs no cycles and has none.
-- `GET /state`: JSON (`last_tick`, `waiting`, `unservable`, `hosts` with `reachable` and
-  `reserved_mib`, `assignments` without tokens, `counts`, `estimates`, `jobs_learned`,
+- `GET /state`: JSON (`last_tick`, `next_tick` (the end of the look and the interval),
+  `interval_seconds`, `starve_seconds`, `forgejo_url` (`forgejo.web_url`), `waiting`,
+  `unservable`, `hosts` with `reachable`, `reserved_mib`, `memory_mib`, the cores, `max_jobs`,
+  `features` and `slots` (as the host reported them: `container`, `state`, `assignment`,
+  `paused`, `running_repo`, `running_task`), `assignments` without tokens (with the first three
+  of their `candidates` and `candidate_count`), `jobs` (each waiting job and its
+  [decision](#decisions)), `recent` (the last 20 runs learned), `counts`, `estimates`,
+  `jobs_learned`,
   `backoffs` (each job counted: `job_id`, `run_id`, `repo`, `name`, `unused`, `backed_off`,
   `until`), and `cycles`, the broker's own cycles as their metrics show them). The same
   document can be written to `state_file` atomically, for tools that read files, and the
   metrics to `metrics_file` (a node_exporter textfile collector's `.prom` file).
 - `GET /healthz`: 200 while the last look is younger than three intervals.
+- `GET /`: a status page rendered from the state on the server (`html/template`, embedded, no
+  JavaScript, reloaded each interval with a meta refresh), and `GET /panel`, its body alone for
+  another page to embed. Its colours are custom properties (`--berth-fg`, `--berth-muted`,
+  `--berth-border`, `--berth-surface`, `--berth-accent`, `--berth-ok`, `--berth-warn`,
+  `--berth-bad`, `--berth-radius`): the page sets them for light and dark, an embedding page
+  to its theme's; unset, each falls back to one that reads on either. Repository names link to
+  their Actions on `forgejo.web_url`. Neither is cached (`Cache-Control: no-store`).
 - Logs: `log/slog`, text or JSON (`log.format`), one line per decision.
 
 ## Security

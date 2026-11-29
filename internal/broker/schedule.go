@@ -5,6 +5,7 @@
 package broker
 
 import (
+	"fmt"
 	"math"
 	"regexp"
 	"slices"
@@ -159,6 +160,14 @@ type CoresFunc func(Job) float64
 // for it with the most memory free, where nothing else starts until it does.
 func Schedule(jobs []Job, slots []provider.Slot, assignments []Assignment, reserve ReserveFunc,
 	cfg *config.Config, waited WaitedFunc, cores CoresFunc) []Placement {
+	placements, _ := Explain(jobs, slots, assignments, reserve, cfg, waited, cores)
+	return placements
+}
+
+// Explain is Schedule, and tells for each job why it got a runner or not: one decision per
+// job, oldest first.
+func Explain(jobs []Job, slots []provider.Slot, assignments []Assignment, reserve ReserveFunc,
+	cfg *config.Config, waited WaitedFunc, cores CoresFunc) ([]Placement, []Decision) {
 	if waited == nil {
 		waited = func(Job) float64 { return 0 }
 	}
@@ -204,6 +213,8 @@ func Schedule(jobs []Job, slots []provider.Slot, assignments []Assignment, reser
 	// order they were registered (assignments come oldest first). A global runner may thus
 	// claim an owner's job before that owner's runner registered after it.
 	claimed := map[int64]bool{}
+	// claimedBy names the runner that claimed a job: an assignment, or a placement's slot.
+	claimedBy := map[int64]string{}
 	states := map[[2]string]string{}
 	for _, s := range slots {
 		states[[2]string{s.Host, s.Container}] = s.State
@@ -216,6 +227,7 @@ func Schedule(jobs []Job, slots []provider.Slot, assignments []Assignment, reser
 		for _, j := range waiting {
 			if !claimed[j.ID] && Covers(key, j) {
 				claimed[j.ID] = true
+				claimedBy[j.ID] = a.ID
 				break
 			}
 		}
@@ -256,12 +268,21 @@ func Schedule(jobs []Job, slots []provider.Slot, assignments []Assignment, reser
 	}
 
 	var placements []Placement
+	decisions := make([]Decision, 0, len(waiting))
 	// Host -> the starving job it is held for.
 	held := map[string]int64{}
 	starve := cfg.StarveMinutes * 60
 	for _, job := range waiting {
 		runner := runners[job.ID]
-		if runner == nil || claimed[job.ID] {
+		d := Decision{Job: job, Waited: waited(job)}
+		if runner == nil {
+			d.Outcome, d.Reason = Unservable, "no runner may take its labels"
+			decisions = append(decisions, d)
+			continue
+		}
+		if claimed[job.ID] {
+			d.Outcome, d.Reason = Claimed, "a runner on its way will take it: "+claimedBy[job.ID]
+			decisions = append(decisions, d)
 			continue
 		}
 		var candidates []Job
@@ -306,6 +327,7 @@ func Schedule(jobs []Job, slots []provider.Slot, assignments []Assignment, reser
 				needCores = max(needCores, cores(other))
 			}
 		}
+		d.ReserveMiB, d.Exclusive, d.Cores = need, exclusive, needCores
 		type fit struct {
 			free  int
 			slot  provider.Slot
@@ -341,6 +363,18 @@ func Schedule(jobs []Job, slots []provider.Slot, assignments []Assignment, reser
 			}
 		}
 		if len(fitting) == 0 {
+			d.Outcome, d.Hosts = Waiting, map[string]string{}
+			for _, h := range cfg.Hosts {
+				d.Hosts[h.Name] = whyNot(h, job.ID, need, exclusive, needCores, hostLoad{
+					ready:      slices.ContainsFunc(ready, func(s provider.Slot) bool { return s.Host == h.Name }),
+					featuresOK: featuresOK(runner.Labels, h), held: held, alone: alone[h.Name],
+					busy: busy[h.Name], used: used[h.Name], usedCores: usedCores[h.Name],
+				}, cfg, cores != nil)
+			}
+			d.Reason = "no host fits it now; younger jobs may go ahead"
+			if w := waited(job); w < starve {
+				d.StarveIn = starve - w
+			}
 			if waited(job) >= starve {
 				best, bestFree := "", math.MinInt
 				for _, h := range cfg.Hosts {
@@ -354,8 +388,11 @@ func Schedule(jobs []Job, slots []provider.Slot, assignments []Assignment, reser
 				}
 				if best != "" {
 					held[best] = job.ID
+					d.Outcome, d.Host = Holding, best
+					d.Reason = "it has waited past starve_minutes: " + best + " takes nothing else until it fits"
 				}
 			}
+			decisions = append(decisions, d)
 			continue
 		}
 		// The host with the most memory free: the load spreads over the hosts. Ties go to
@@ -374,6 +411,7 @@ func Schedule(jobs []Job, slots []provider.Slot, assignments []Assignment, reser
 			return s.Host == chosen.slot.Host && s.Container == chosen.slot.Container
 		})
 		claimed[first.ID] = true
+		claimedBy[first.ID] = "the new runner on " + chosen.slot.Host + "/" + chosen.slot.Container
 		used[chosen.slot.Host] += reserved
 		usedCores[chosen.slot.Host] += needCores
 		busy[chosen.slot.Host]++
@@ -391,8 +429,97 @@ func Schedule(jobs []Job, slots []provider.Slot, assignments []Assignment, reser
 			Exclusive:    chosen.whole,
 			ReserveCores: needCores,
 		})
+		d.Outcome, d.Host, d.Container = Placed, chosen.slot.Host, chosen.slot.Container
+		d.ReserveMiB, d.Exclusive = reserved, chosen.whole
+		d.Reason = "a runner starts on " + chosen.slot.Host + "/" + chosen.slot.Container
+		if first.ID != job.ID {
+			d.Reason += fmt.Sprintf(" (Forgejo hands it the older job %d first)", first.ID)
+		}
+		decisions = append(decisions, d)
 	}
-	return placements
+	// An older job that waited above may be what a runner started after it gets.
+	for i, d := range decisions {
+		if (d.Outcome == Waiting || d.Outcome == Holding) && claimed[d.Job.ID] {
+			decisions[i].Outcome = Claimed
+			decisions[i].Reason = "a runner on its way will take it: " + claimedBy[d.Job.ID]
+			decisions[i].Hosts, decisions[i].StarveIn = nil, 0
+		}
+	}
+	return placements, decisions
+}
+
+// The outcomes of a decision.
+const (
+	// Placed: a runner starts for it now.
+	Placed = "placed"
+	// Claimed: a runner on its way (or started now for a younger job) will take it.
+	Claimed = "claimed"
+	// Waiting: no host fits it now.
+	Waiting = "waiting"
+	// Holding: it has starved, and holds a host until it fits there.
+	Holding = "holding"
+	// Unservable: no runner may take its labels.
+	Unservable = "unservable"
+	// BackedOff: held back after its runners went unused (decided by the broker, not here).
+	BackedOff = "backed_off"
+)
+
+// Decision is why a waiting job got a runner at a look, or why not.
+type Decision struct {
+	Job Job
+	// Waited is how long it has waited, as the order counts it (seconds).
+	Waited float64
+	// Outcome is one of Placed, Claimed, Waiting, Holding, Unservable, BackedOff; Reason
+	// says it in words.
+	Outcome string
+	Reason  string
+	// Host and Container are where its runner starts (Placed), Host the host it holds
+	// (Holding).
+	Host, Container string
+	// ReserveMiB, Exclusive and Cores are what its runner needs (Placed, Waiting, Holding):
+	// the most of the jobs it may get.
+	ReserveMiB int
+	Exclusive  bool
+	Cores      float64
+	// Hosts tells for each host why it does not fit (Waiting, Holding).
+	Hosts map[string]string
+	// StarveIn is the time until it starves and holds a host (Waiting; seconds).
+	StarveIn float64
+}
+
+// hostLoad is what a host has at a point of Explain's pass.
+type hostLoad struct {
+	ready, featuresOK, alone bool
+	held                     map[string]int64
+	busy, used               int
+	usedCores                float64
+}
+
+// whyNot tells why a host takes no runner for the job, in the order of Explain's checks.
+func whyNot(h config.Host, id int64, need int, exclusive bool, needCores float64, l hostLoad,
+	cfg *config.Config, cpu bool) string {
+	whole := exclusive || need >= h.MemoryMiB
+	switch {
+	case !l.featuresOK:
+		return "lacks a label it asks for"
+	case l.held[h.Name] != 0 && l.held[h.Name] != id:
+		return fmt.Sprintf("held for the starving job %d", l.held[h.Name])
+	case !l.ready:
+		return "no ready slot"
+	case l.alone:
+		return "a job has it alone"
+	case whole && l.busy > 0:
+		if exclusive {
+			return fmt.Sprintf("its job is unknown and needs a host alone; %d running", l.busy)
+		}
+		return fmt.Sprintf("it needs the whole host (%d MiB); %d running", need, l.busy)
+	case h.MaxJobs > 0 && l.busy >= h.MaxJobs:
+		return fmt.Sprintf("max_jobs reached (%d)", h.MaxJobs)
+	case cpu && l.busy > 0 && l.usedCores+needCores > h.CPUCores*cfg.CPU.Overcommit:
+		return fmt.Sprintf("CPU: %.1f + %.1f cores over %.1f", l.usedCores, needCores, h.CPUCores*cfg.CPU.Overcommit)
+	default:
+		return fmt.Sprintf("memory: needs %d MiB, %d MiB free", need, h.MemoryMiB-l.used)
+	}
 }
 
 // Class is the slot class of a scope: an owner's runners are trusted, global ones shared.

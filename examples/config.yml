@@ -5,6 +5,8 @@ forgejo:
   url: https://forgejo.example.org
   # A token of an admin with write:admin and read:repository.
   admin_token_file: admin.token
+  # The instance as browsers reach it, for the status page's links (default: url).
+  # web_url: https://forgejo.example.org
 
 # Owners whose jobs get runners at their own user scope (a token of theirs with write:user),
 # with labels everyone else's jobs may not ask for, such as host-mode execution.
@@ -70,6 +72,8 @@ interval_seconds: 10
 unused_minutes: 15
 starve_minutes: 10
 runner_prefix: berth-
+# The status page (/, /panel), /state, /metrics and /healthz. The page and the state name
+# the repositories and jobs: keep it on loopback, or behind a proxy that signs people in.
 listen: 127.0.0.1:9877
 log:
   format: text

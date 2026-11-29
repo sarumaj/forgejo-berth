@@ -167,6 +167,8 @@ systemctl enable --now forgejo-berth
 curl -s http://127.0.0.1:9877/state
 ```
 
+The status page is at `http://127.0.0.1:9877/` (see [Observability](#observability)).
+
 ## Configuration
 
 One YAML file. Unknown keys are errors. Secrets are files, never arguments: a relative secret
@@ -246,7 +248,8 @@ path is looked up in `$CREDENTIALS_DIRECTORY` when set (systemd's `LoadCredentia
 | `unused_minutes`                  | 15                                      | a runner without a job is stopped after that                                            |
 | `starve_minutes`                  | 10                                      | a job that fits nowhere then holds a host                                               |
 | `runner_prefix`                   | `berth-`                                | runner names; the sweep deletes only these                                              |
-| `listen`                          | none                                    | address of `/metrics`, `/state`, `/healthz`                                             |
+| `forgejo.web_url`                 | `forgejo.url`                           | the instance as browsers reach it, for the status page's links                          |
+| `listen`                          | none                                    | address of the status page, `/metrics`, `/state`, `/healthz`                            |
 | `state_file`                      | none                                    | the state document, written after every look                                            |
 | `metrics_file`                    | none                                    | the metrics, written after every look (node_exporter textfile)                          |
 | `shadow`                          | false                                   | compute and log, act on nothing                                                         |
@@ -433,11 +436,27 @@ default `state_dir` is under `/run`: a pause there does not survive the host's r
   on an SSH host the cycle writes them to a node_exporter textfile directory when one is set
   (`textfile_dir`); with the `docker` and `incus` providers they are part of the broker's
   metrics (and `metrics_file`), with a `host` label.
-- `GET /state`: the hosts' reachability and reservations, the assignments (no tokens), the
-  counters and the estimates' sources, the jobs' back-offs (`backoffs`), and the cycles the
-  broker runs (`cycles`).
+- `GET /`: the status page, rendered from the state of the last look and reloaded every
+  interval: the hosts (memory and cores reserved of their budget, each slot's state and the
+  repository it runs), each waiting job with its estimate, what its runner reserves and what the
+  last look decided for it (a runner starting, a runner on its way, waiting, holding a host,
+  backed off, no runner), with the reason each host does not fit it, the runners out, the runs
+  learned last with their peak against what was reserved, and when the next look comes. No
+  JavaScript.
+- `GET /panel`: the page's body alone, for another page to embed (for example Forgejo's own,
+  through its custom templates). Its colours are CSS custom properties the embedding page may set
+  to its theme's: `--berth-fg`, `--berth-muted`, `--berth-border`, `--berth-surface`,
+  `--berth-accent`, `--berth-ok`, `--berth-warn`, `--berth-bad`, `--berth-radius`. Unset, each
+  falls back to a colour that reads on a light and a dark page.
+- `GET /state`: the hosts' reachability, reservations, budgets and slots, the assignments (no
+  tokens) with the first jobs each may take, the waiting jobs with the last look's decisions
+  (`jobs`), the runs learned last (`recent`), the counters and the estimates' sources, the jobs'
+  back-offs (`backoffs`), the cycles the broker runs (`cycles`), and `next_tick`.
 - `GET /healthz`: 200 while the last look is recent.
 - Logs: structured (`log/slog`), one line per decision.
+
+The page, the panel and the state name repositories and jobs, private ones included: keep
+`listen` on loopback, or behind a proxy that signs people in.
 
 Alerts worth having: no look for 5 minutes; a host unreachable for 10; more than a few
 `underestimated` a day (margins too small); `unlearned` without `learned` for hours (the

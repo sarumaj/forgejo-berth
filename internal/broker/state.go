@@ -5,6 +5,7 @@ package broker
 import (
 	"fmt"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -31,25 +32,106 @@ type State struct {
 	// Cycles are the slots' reset cycles the broker runs itself (the docker and incus
 	// providers); an SSH host's cycles write their own metrics on the host.
 	Cycles []provider.CycleStats `json:"cycles,omitempty"`
+	// IntervalSeconds is the time between two looks, NextTick when the next one starts
+	// (Unix seconds; the end of this look and the interval), StarveSeconds how long a job
+	// waits before it holds a host.
+	IntervalSeconds float64 `json:"interval_seconds"`
+	// ForgejoURL is the instance the jobs are of, for links to them.
+	ForgejoURL    string  `json:"forgejo_url"`
+	NextTick      int64   `json:"next_tick"`
+	StarveSeconds float64 `json:"starve_seconds"`
+	// Jobs are the waiting jobs, oldest first, with what this look decided for each.
+	Jobs []JobState `json:"jobs"`
+	// Recent are the last runs learned, newest first.
+	Recent []RunState `json:"recent"`
 }
 
 // HostState is a host's part of the state.
 type HostState struct {
 	Reachable   bool `json:"reachable"`
 	ReservedMiB int  `json:"reserved_mib"`
+	// MemoryMiB is what its jobs may use together; CPUCores and ReservedCores its cores and
+	// those reserved (0 without the CPU admission); MaxJobs its cap (0: none).
+	MemoryMiB     int      `json:"memory_mib"`
+	CPUCores      float64  `json:"cpu_cores,omitempty"`
+	ReservedCores float64  `json:"reserved_cores,omitempty"`
+	MaxJobs       int      `json:"max_jobs,omitempty"`
+	Features      []string `json:"features,omitempty"`
+	// Slots are its slots as it reported them at this look (none when it did not answer).
+	Slots []SlotState `json:"slots"`
+}
+
+// SlotState is a slot as the state shows it.
+type SlotState struct {
+	Container  string `json:"container"`
+	State      string `json:"state"`
+	Assignment string `json:"assignment,omitempty"`
+	Paused     bool   `json:"paused,omitempty"`
+	// RunningRepo and RunningTask are what its runner runs, once its journal names them.
+	RunningRepo string `json:"running_repo,omitempty"`
+	RunningTask int64  `json:"running_task,omitempty"`
 }
 
 // AssignmentState is an assignment as the state shows it.
 type AssignmentState struct {
-	ID         string   `json:"id"`
-	Host       string   `json:"host"`
-	Container  string   `json:"container"`
-	Scope      string   `json:"scope"`
-	Labels     []string `json:"labels"`
-	ReserveMiB int      `json:"reserve_mib"`
-	Exclusive  bool     `json:"exclusive"`
-	Since      int64    `json:"since"`
+	ID           string   `json:"id"`
+	Host         string   `json:"host"`
+	Container    string   `json:"container"`
+	Scope        string   `json:"scope"`
+	Labels       []string `json:"labels"`
+	ReserveMiB   int      `json:"reserve_mib"`
+	ReserveCores float64  `json:"reserve_cores,omitempty"`
+	Exclusive    bool     `json:"exclusive"`
+	Since        int64    `json:"since"`
+	// Candidates are the first jobs its runner could take when it was registered, oldest
+	// first (at most maxCandidates), of CandidateCount.
+	Candidates     []JobRef `json:"candidates"`
+	CandidateCount int      `json:"candidate_count"`
 }
+
+// JobRef names a job.
+type JobRef struct {
+	ID    int64  `json:"id"`
+	RunID int64  `json:"run_id"`
+	Repo  string `json:"repo"`
+	Name  string `json:"name"`
+}
+
+// maxCandidates are the candidates an assignment's state names.
+const maxCandidates = 3
+
+// JobState is a waiting job and what the last look decided for it (see Decision).
+type JobState struct {
+	JobRef
+	RunsOn         []string          `json:"runs_on"`
+	WaitedSeconds  float64           `json:"waited_seconds"`
+	EstimateMiB    int               `json:"estimate_mib"`
+	EstimateSource string            `json:"estimate_source"`
+	Outcome        string            `json:"outcome"`
+	Reason         string            `json:"reason"`
+	Host           string            `json:"host,omitempty"`
+	Container      string            `json:"container,omitempty"`
+	ReserveMiB     int               `json:"reserve_mib,omitempty"`
+	Exclusive      bool              `json:"exclusive,omitempty"`
+	Cores          float64           `json:"cores,omitempty"`
+	Hosts          map[string]string `json:"hosts,omitempty"`
+	StarveIn       float64           `json:"starve_in_seconds,omitempty"`
+}
+
+// RunState is a run learned (history.Run).
+type RunState struct {
+	Repo        string  `json:"repo"`
+	Name        string  `json:"name"`
+	Host        string  `json:"host"`
+	At          int64   `json:"at"`
+	Seconds     float64 `json:"seconds"`
+	PeakMiB     int     `json:"peak_mib"`
+	ReservedMiB int     `json:"reserved_mib"`
+	CPUCores    float64 `json:"cpu_cores,omitempty"`
+}
+
+// recentRuns are the runs the state shows.
+const recentRuns = 20
 
 // BackoffState is a job's back-off as the state shows it.
 type BackoffState struct {
@@ -62,6 +144,10 @@ type BackoffState struct {
 	// BackedOff tells whether it is held back now, Until until when (0: never backed off).
 	BackedOff bool  `json:"backed_off"`
 	Until     int64 `json:"until"`
+}
+
+func ref(j Job) JobRef {
+	return JobRef{ID: j.ID, RunID: j.RunID, Repo: j.Repo, Name: j.Name}
 }
 
 // BackedOff counts the jobs held back now.
@@ -106,17 +192,56 @@ func (b *Broker) publish(now float64, waiting, unservable int, sources map[strin
 		s.Cycles = r.Cycles()
 	}
 	for _, h := range b.cfg.Hosts {
-		s.Hosts[h.Name] = HostState{Reachable: b.reachable[h.Name]}
+		hs := HostState{Reachable: b.reachable[h.Name], MemoryMiB: h.MemoryMiB, CPUCores: h.CPUCores,
+			MaxJobs: h.MaxJobs, Features: h.Features, Slots: []SlotState{}}
+		for _, sl := range b.seen {
+			if sl.Host == h.Name {
+				hs.Slots = append(hs.Slots, SlotState{Container: sl.Container, State: sl.State,
+					Assignment: sl.Assignment, Paused: sl.Paused, RunningRepo: sl.RunningRepo,
+					RunningTask: sl.RunningTask})
+			}
+		}
+		slices.SortFunc(hs.Slots, func(x, y SlotState) int { return strings.Compare(x.Container, y.Container) })
+		s.Hosts[h.Name] = hs
 	}
 	for _, a := range b.assignments() {
 		if hs, ok := s.Hosts[a.Host]; ok {
 			hs.ReservedMiB += a.ReserveMiB
+			hs.ReservedCores += a.ReserveCores
 			s.Hosts[a.Host] = hs
 		}
-		s.Assignments = append(s.Assignments, AssignmentState{
+		as := AssignmentState{
 			ID: a.ID, Host: a.Host, Container: a.Container, Scope: a.Scope, Labels: a.Labels,
-			ReserveMiB: a.ReserveMiB, Exclusive: a.Exclusive, Since: int64(a.Since),
+			ReserveMiB: a.ReserveMiB, ReserveCores: a.ReserveCores, Exclusive: a.Exclusive, Since: int64(a.Since),
+			Candidates: []JobRef{}, CandidateCount: len(a.Candidates),
+		}
+		for _, j := range a.Candidates[:min(len(a.Candidates), maxCandidates)] {
+			as.Candidates = append(as.Candidates, ref(j))
+		}
+		s.Assignments = append(s.Assignments, as)
+	}
+	s.IntervalSeconds = b.cfg.IntervalSeconds
+	s.ForgejoURL = strings.TrimRight(b.cfg.Forgejo.WebURL, "/")
+	s.StarveSeconds = b.cfg.StarveMinutes * 60
+	s.NextTick = int64(math.Ceil(b.clock() + b.cfg.IntervalSeconds))
+	s.Jobs = []JobState{}
+	for _, d := range b.decisions {
+		e := b.estimates[d.Job.ID]
+		s.Jobs = append(s.Jobs, JobState{
+			JobRef: ref(d.Job), RunsOn: d.Job.RunsOn, WaitedSeconds: math.Round(d.Waited),
+			EstimateMiB: e.peakMiB, EstimateSource: e.source, Outcome: d.Outcome, Reason: d.Reason,
+			Host: d.Host, Container: d.Container, ReserveMiB: d.ReserveMiB, Exclusive: d.Exclusive,
+			Cores: d.Cores, Hosts: d.Hosts, StarveIn: math.Round(d.StarveIn),
 		})
+	}
+	s.Recent = []RunState{}
+	runs, err := b.history.Recent(recentRuns)
+	if err != nil {
+		b.log.Error("the history's recent runs were not read", "error", err)
+	}
+	for _, r := range runs {
+		s.Recent = append(s.Recent, RunState{Repo: r.Repo, Name: r.Name, Host: r.Host, At: int64(r.At),
+			Seconds: math.Round(r.Seconds), PeakMiB: r.PeakMiB, ReservedMiB: r.ReservedMiB, CPUCores: r.CPUCores})
 	}
 	b.mu.Lock()
 	b.state = s
