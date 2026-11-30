@@ -798,13 +798,15 @@ logs that it would.
   metrics to `metrics_file` (a node_exporter textfile collector's `.prom` file).
 - `GET /healthz`: 200 while the last look is younger than three intervals.
 - `GET /`: a status page rendered from the state on the server (`html/template`, embedded),
-  and `GET /panel`, its body alone for another page to embed. Its sections are tabs and its
-  tables have pages of 10 rows, both radio buttons and CSS, so that they work where the panel
-  is inserted as HTML. The panel's inline script counts its times (`data-ago`, `data-until`,
-  `data-elapsed`: Unix seconds) each second and reads the panel again a second after the next
-  look, from its container's `data-berth-src`, keeping the radio buttons checked and the
-  details open; an embedding page runs that script after inserting the panel. Without
-  JavaScript, the status page reloads itself each interval (a meta refresh in `<noscript>`).
+  and `GET /panel`, its body alone for another page to embed. Its sections are tabs, radio
+  buttons and CSS. The panel's inline script runs its tables (`data-table`): a search over each
+  row's text, headers that sort by a cell's `data-sort` number or else its text, and pages of
+  a chosen size (kept in `localStorage` per table, where the browser allows it). It counts its
+  times (`data-ago`, `data-until`, `data-elapsed`: Unix seconds) each second and reads the panel
+  again a second after the next look, from its container's `data-berth-src`, keeping the tab,
+  the tables' choices (on the container), the details open and the search being typed in; an
+  embedding page runs that script after inserting the panel. Without JavaScript the tables show
+  every row, and the status page reloads itself each interval (a meta refresh in `<noscript>`).
   Its colours are custom properties (`--berth-fg`, `--berth-muted`, `--berth-border`,
   `--berth-surface`, `--berth-accent`, `--berth-on-accent`, `--berth-ok`, `--berth-warn`,
   `--berth-bad`, `--berth-radius`, and `--berth-font-size`): the page sets them for light and

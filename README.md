@@ -441,10 +441,13 @@ default `state_dir` is under `/run`: a pause there does not survive the host's r
   each waiting job with its estimate, what its runner reserves and what the last look decided
   for it (a runner starting, a runner on its way, waiting, holding a host, backed off, no
   runner), with the reason each host does not fit it, the runners out, and the last 100 runs
-  learned with their peak against what was reserved; above them, when the next look comes. A
-  table longer than 10 rows has pages. The tabs and pages are CSS alone; a small inline script
-  counts the times each second and reads the panel again after each look, the tab, pages and
-  details kept. Without JavaScript the page reloads itself each interval.
+  learned with their peak against what was reserved; above them, when the next look comes. Each
+  table has a search (every word, in any column), headers that sort it (ascending, descending,
+  then the broker's order again) and pages of 10, 25, 50 or 100 rows or all of them, a choice
+  the browser remembers per table. The tabs are CSS alone; a small inline script runs the
+  tables, counts the times each second and reads the panel again after each look, keeping the
+  tab, the tables' search, order and page, and the details open. Without JavaScript the tables
+  show every row and the page reloads itself each interval.
 - `GET /panel`: the page's body alone, for another page to embed (for example Forgejo's own,
   through its custom templates). Its colours are CSS custom properties the embedding page may set
   to its theme's: `--berth-fg`, `--berth-muted`, `--berth-border`, `--berth-surface`,

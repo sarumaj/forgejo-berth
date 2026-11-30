@@ -126,28 +126,28 @@ func TestTheSectionsAreTabs(t *testing.T) {
 			t.Errorf("the panel lacks %q", want)
 		}
 	}
-	// One page needs no pager.
-	if strings.Contains(body, "berth-pager\"") {
-		t.Error("a table of one page has a pager")
-	}
 }
 
-func TestLongTablesArePaged(t *testing.T) {
-	state := sample()
-	for i := range 25 {
-		state.Recent = append(state.Recent, broker.RunState{Repo: "alice/app", Name: "test " + strconv.Itoa(i), Host: "ci-1"})
-	}
-	body := get(t, "/panel", fixed{state, true}).Body.String()
+func TestTheTablesSortAndSearch(t *testing.T) {
+	body := get(t, "/panel", fixed{sample(), true}).Body.String()
 	for _, want := range []string{
-		`id="berth-learned-p1" aria-label="page 1" checked>`, `id="berth-learned-p3" aria-label="page 3">`,
-		"#berth-learned-p2:checked~.berth-scroll tbody>tr:not(:nth-child(n+11):nth-child(-n+20)){display:none}",
-		`<label for="berth-learned-p3">3</label><span class="berth-muted">26 in all, 10 a page</span>`,
+		// The script finds the tables, and sorts their numbers by value, not by their text.
+		`<div class="berth-box" data-table="jobs">`, `<div class="berth-box" data-table="runners">`,
+		`<div class="berth-box" data-table="learned">`,
+		`<td class="berth-num" data-sort="200"><span data-elapsed=`, `<td class="berth-num" data-sort="3000">`,
+		`<td class="berth-num" data-sort="300">5 min</td>`, `<td class="berth-num" data-sort="4000">`,
+		`querySelectorAll(".berth-box[data-table]")`, "localStorage",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the panel lacks %q", want)
 		}
 	}
-	if strings.Contains(body, "berth-learned-p4") || strings.Contains(body, "berth-jobs-p1") {
-		t.Error("a page too many")
+	state := sample()
+	state.Assignments[0].Exclusive = true
+	state.Recent[0].ReservedMiB = 0
+	body = get(t, "/panel", fixed{state, true}).Body.String()
+	// A job that holds a host alone sorts after every reservation.
+	if strings.Count(body, `data-sort="Infinity"`) != 2 {
+		t.Error("a host held alone does not sort last")
 	}
 }

@@ -53,9 +53,26 @@ color:var(--b-muted);font-weight:600;display:inline-flex;gap:.5rem;align-items:c
 #berth-tab-runners:focus-visible~.berth-tablist [for=berth-tab-runners],
 #berth-tab-learned:focus-visible~.berth-tablist [for=berth-tab-learned]{outline:2px solid var(--b-accent);outline-offset:-2px}
 .berth .berth-pager{display:flex;flex-wrap:wrap;align-items:center;gap:.25rem;margin-top:.75rem}
-.berth .berth-pager label{cursor:pointer;min-width:2.25em;text-align:center;padding:.125rem .5rem;
-border:1px solid var(--b-border);border-radius:var(--b-radius);font-variant-numeric:tabular-nums}
-.berth .berth-pager label:hover{border-color:var(--b-accent)}
+.berth .berth-pager button{cursor:pointer;min-width:2.25em;text-align:center;padding:.125rem .5rem;
+border:1px solid var(--b-border);border-radius:var(--b-radius);font:inherit;font-variant-numeric:tabular-nums;
+background:none;color:var(--b-fg)}
+.berth .berth-pager button:hover:enabled{border-color:var(--b-accent)}
+.berth .berth-pager button[aria-current=page]{border-color:var(--b-accent);background:var(--b-accent);color:var(--berth-on-accent,#fff)}
+.berth .berth-pager button:disabled{cursor:default;opacity:.45}
+.berth .berth-pager .berth-gap{padding:0 .25rem}
+.berth .berth-tools{display:flex;flex-wrap:wrap;gap:.5rem 1rem;align-items:center;justify-content:space-between;margin-bottom:.75rem}
+.berth .berth-tools input,.berth .berth-tools select{font:inherit;color:var(--b-fg);background:var(--b-surface);
+border:1px solid var(--b-border);border-radius:var(--b-radius);padding:.25rem .5rem}
+.berth .berth-tools input{flex:1 1 14rem;max-width:24rem}
+.berth .berth-tools input:focus-visible,.berth .berth-tools select:focus-visible,.berth .berth-sort:focus-visible,
+.berth .berth-pager button:focus-visible{outline:2px solid var(--b-accent);outline-offset:1px}
+.berth .berth-tools label{display:inline-flex;gap:.5rem;align-items:center;color:var(--b-muted)}
+.berth .berth-sort{all:unset;cursor:pointer;display:inline-flex;gap:.25rem;align-items:baseline}
+.berth .berth-sort:hover{color:var(--b-fg)}
+.berth .berth-sort::after{content:"\2195";opacity:.35;font-size:.85em}
+.berth th[aria-sort=ascending] .berth-sort,.berth th[aria-sort=descending] .berth-sort{color:var(--b-fg)}
+.berth th[aria-sort=ascending] .berth-sort::after{content:"\2191";opacity:1}
+.berth th[aria-sort=descending] .berth-sort::after{content:"\2193";opacity:1}
 .berth .berth-pager .berth-muted{margin-left:.5rem}
 </style>
 <section class="berth-summary">
@@ -106,17 +123,16 @@ border:1px solid var(--b-border);border-radius:var(--b-radius);font-variant-nume
 
 <section class="berth-pane berth-pane-jobs">
   {{if .State.Jobs}}
-  <div class="berth-box">
-  {{pagerInputs "jobs" (len .State.Jobs)}}
+  <div class="berth-box" data-table="jobs">
   <div class="berth-scroll"><table>
     <thead><tr><th>Job</th><th class="berth-num">Waited</th><th class="berth-num">Estimate</th><th class="berth-num">Reserves</th><th>Decision</th></tr></thead>
     <tbody>
     {{range .State.Jobs}}
       <tr>
         <td>{{repoLink $.State.ForgejoURL .Repo}} · {{.Name}}<br><span class="berth-muted">{{join .RunsOn ", "}}</span></td>
-        <td class="berth-num"><span data-elapsed="{{since $.Now .WaitedSeconds}}">{{duration .WaitedSeconds}}</span></td>
-        <td class="berth-num">{{if .EstimateMiB}}{{mib .EstimateMiB}}<br><span class="berth-muted">from {{.EstimateSource}}</span>{{else}}<span class="berth-muted">unknown</span>{{end}}</td>
-        <td class="berth-num">{{if .Exclusive}}a host alone{{else if .ReserveMiB}}{{mib .ReserveMiB}}{{end}}{{if .Cores}}<br><span class="berth-muted">{{printf "%.1f" .Cores}} cores</span>{{end}}</td>
+        <td class="berth-num" data-sort="{{.WaitedSeconds}}"><span data-elapsed="{{since $.Now .WaitedSeconds}}">{{duration .WaitedSeconds}}</span></td>
+        <td class="berth-num" data-sort="{{.EstimateMiB}}">{{if .EstimateMiB}}{{mib .EstimateMiB}}<br><span class="berth-muted">from {{.EstimateSource}}</span>{{else}}<span class="berth-muted">unknown</span>{{end}}</td>
+        <td class="berth-num" data-sort="{{if .Exclusive}}Infinity{{else}}{{.ReserveMiB}}{{end}}">{{if .Exclusive}}a host alone{{else if .ReserveMiB}}{{mib .ReserveMiB}}{{end}}{{if .Cores}}<br><span class="berth-muted">{{printf "%.1f" .Cores}} cores</span>{{end}}</td>
         <td>
           <span class="berth-badge {{outcomeClass .Outcome}}">{{outcomeName .Outcome}}</span>
           {{.Reason}}{{if .StarveIn}} <span class="berth-muted">Holds a host <span data-until="{{since $.Now (neg .StarveIn)}}">in {{duration .StarveIn}}</span>.</span>{{end}}
@@ -128,15 +144,13 @@ border:1px solid var(--b-border);border-radius:var(--b-radius);font-variant-nume
     {{end}}
     </tbody>
   </table></div>
-  {{pagerLinks "jobs" (len .State.Jobs)}}
   </div>
   {{else}}<p class="berth-empty">No job waits.</p>{{end}}
 </section>
 
 <section class="berth-pane berth-pane-runners">
   {{if .State.Assignments}}
-  <div class="berth-box">
-  {{pagerInputs "runners" (len .State.Assignments)}}
+  <div class="berth-box" data-table="runners">
   <div class="berth-scroll"><table>
     <thead><tr><th>Slot</th><th>Scope</th><th class="berth-num">Started</th><th class="berth-num">Reserves</th><th>Jobs it may take</th></tr></thead>
     <tbody>
@@ -144,22 +158,20 @@ border:1px solid var(--b-border);border-radius:var(--b-radius);font-variant-nume
       <tr>
         <td>{{.Host}}/{{.Container}}</td>
         <td>{{.Scope}}<br><span class="berth-muted">{{join .Labels ", "}}</span></td>
-        <td class="berth-num"><span data-ago="{{.Since}}">{{ago .Since $.Now}}</span></td>
-        <td class="berth-num">{{if .Exclusive}}the host{{else}}{{mib .ReserveMiB}}{{end}}{{if .ReserveCores}}<br><span class="berth-muted">{{printf "%.1f" .ReserveCores}} cores</span>{{end}}</td>
+        <td class="berth-num" data-sort="{{.Since}}"><span data-ago="{{.Since}}">{{ago .Since $.Now}}</span></td>
+        <td class="berth-num" data-sort="{{if .Exclusive}}Infinity{{else}}{{.ReserveMiB}}{{end}}">{{if .Exclusive}}the host{{else}}{{mib .ReserveMiB}}{{end}}{{if .ReserveCores}}<br><span class="berth-muted">{{printf "%.1f" .ReserveCores}} cores</span>{{end}}</td>
         <td>{{range $i, $j := .Candidates}}{{if $i}}, {{end}}{{repoLink $.State.ForgejoURL $j.Repo}} · {{$j.Name}}{{end}}{{if gt .CandidateCount (len .Candidates)}} <span class="berth-muted">and {{minus .CandidateCount (len .Candidates)}} more</span>{{end}}</td>
       </tr>
     {{end}}
     </tbody>
   </table></div>
-  {{pagerLinks "runners" (len .State.Assignments)}}
   </div>
   {{else}}<p class="berth-empty">No runner is out.</p>{{end}}
 </section>
 
 <section class="berth-pane berth-pane-learned">
   {{if .State.Recent}}
-  <div class="berth-box">
-  {{pagerInputs "learned" (len .State.Recent)}}
+  <div class="berth-box" data-table="learned">
   <div class="berth-scroll"><table>
     <thead><tr><th>Job</th><th>Host</th><th class="berth-num">Ended</th><th class="berth-num">Took</th><th class="berth-num">Peak</th><th class="berth-num">Reserved</th></tr></thead>
     <tbody>
@@ -167,15 +179,14 @@ border:1px solid var(--b-border);border-radius:var(--b-radius);font-variant-nume
       <tr>
         <td>{{repoLink $.State.ForgejoURL .Repo}} · {{.Name}}</td>
         <td>{{.Host}}</td>
-        <td class="berth-num"><span data-ago="{{.At}}">{{ago .At $.Now}}</span></td>
-        <td class="berth-num">{{duration .Seconds}}</td>
-        <td class="berth-num">{{mib .PeakMiB}}{{if .CPUCores}}<br><span class="berth-muted">{{printf "%.1f" .CPUCores}} cores</span>{{end}}</td>
-        <td class="berth-num">{{if .ReservedMiB}}{{mib .ReservedMiB}}{{if gt .PeakMiB .ReservedMiB}} <span class="berth-badge berth-bad">over</span>{{end}}{{else}}<span class="berth-muted">the host</span>{{end}}</td>
+        <td class="berth-num" data-sort="{{.At}}"><span data-ago="{{.At}}">{{ago .At $.Now}}</span></td>
+        <td class="berth-num" data-sort="{{.Seconds}}">{{duration .Seconds}}</td>
+        <td class="berth-num" data-sort="{{.PeakMiB}}">{{mib .PeakMiB}}{{if .CPUCores}}<br><span class="berth-muted">{{printf "%.1f" .CPUCores}} cores</span>{{end}}</td>
+        <td class="berth-num" data-sort="{{if .ReservedMiB}}{{.ReservedMiB}}{{else}}Infinity{{end}}">{{if .ReservedMiB}}{{mib .ReservedMiB}}{{if gt .PeakMiB .ReservedMiB}} <span class="berth-badge berth-bad">over</span>{{end}}{{else}}<span class="berth-muted">the host</span>{{end}}</td>
       </tr>
     {{end}}
     </tbody>
   </table></div>
-  {{pagerLinks "learned" (len .State.Recent)}}
   </div>
   {{else}}<p class="berth-empty">Nothing learned yet.</p>{{end}}
 </section>
@@ -190,8 +201,9 @@ border:1px solid var(--b-border);border-radius:var(--b-radius);font-variant-nume
 // this script again after inserting the panel, as scripts inserted as HTML do not run):
 // the times count each second, and after the broker's next look the panel is read again
 // from its container's data-berth-src (default "panel", beside the status page), the tab,
-// the tables' pages and the details opened kept. Without scripts the times stand still
-// (the status page reloads itself, see page.html).
+// the tables' search, order, rows a page and page, and the details opened kept. Without
+// scripts the times stand still, the tables show every row, and the status page reloads
+// itself (see page.html).
 "use strict";
 (() => {
   const berth = document.currentScript.closest(".berth");
@@ -217,6 +229,122 @@ border:1px solid var(--b-border);border-radius:var(--b-radius);font-variant-nume
       e.textContent = t > now ? `in ${duration(t - now)}` : "now";
     }
   };
+  // The tables: a search, headers that sort, a choice of rows a page and pages. Their choices live on the container, so that a panel read again keeps them;
+  // the rows a page are also remembered in the browser, where it lets the page store them.
+  const sizes = [10, 25, 50, 100, 0];
+  const tables = (root.berthTables ||= {});
+  const remembered = (id) => {
+    try {
+      const n = Number(localStorage.getItem(`berth-rows-${id}`) ?? 10);
+      return sizes.includes(n) ? n : 10;
+    } catch {
+      return 10;
+    }
+  };
+  const remember = (id, n) => {
+    try {
+      localStorage.setItem(`berth-rows-${id}`, String(n));
+    } catch {
+      // Without storage the choice lasts as long as the page.
+    }
+  };
+  const element = (tag, props = {}, ...children) => {
+    const e = Object.assign(document.createElement(tag), props);
+    e.append(...children);
+    return e;
+  };
+  // A cell sorts by its data-sort number where it has one, else by its text.
+  const key = (row, column) => {
+    const cell = row.cells[column];
+    if (!cell) return "";
+    const n = cell.dataset.sort === undefined ? NaN : Number(cell.dataset.sort);
+    return Number.isNaN(n) ? cell.textContent.trim() : n;
+  };
+  const compare = (a, b) =>
+    typeof a === "number" && typeof b === "number"
+      ? a - b
+      : String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: "base" });
+  for (const box of berth.querySelectorAll(".berth-box[data-table]")) {
+    const id = box.dataset.table;
+    const table = (tables[id] ||= { query: "", column: -1, order: 1, page: 0, size: remembered(id) });
+    const tbody = box.querySelector("tbody");
+    const rows = [...tbody.rows];
+    const text = rows.map((r) => r.textContent.replace(/\s+/g, " ").toLowerCase());
+    const search = element("input", { type: "search", placeholder: "Search", value: table.query });
+    search.setAttribute("aria-label", "Search the table");
+    search.dataset.berthSearch = id;
+    const size = element("select", {}, ...sizes.map((n) =>
+      element("option", { value: String(n), textContent: n ? String(n) : "all", selected: n === table.size })));
+    const pager = element("div", { className: "berth-pager" });
+    box.prepend(element("div", { className: "berth-tools" }, search, element("label", {}, "Rows a page", size)));
+    box.append(pager);
+    const headers = [...box.querySelectorAll("thead th")];
+    const render = () => {
+      const words = table.query.toLowerCase().split(/\s+/).filter(Boolean);
+      const shown = rows.map((r, i) => i).filter((i) => words.every((w) => text[i].includes(w)));
+      if (table.column >= 0) {
+        const c = table.column;
+        shown.sort((a, b) => table.order * compare(key(rows[a], c), key(rows[b], c)) || a - b);
+      }
+      const per = table.size || Math.max(1, shown.length);
+      const pages = Math.max(1, Math.ceil(shown.length / per));
+      table.page = Math.min(table.page, pages - 1);
+      const first = table.page * per;
+      const page = new Set(shown.slice(first, first + per));
+      const matched = new Set(shown);
+      tbody.append(...shown.map((i) => rows[i]), ...rows.filter((r, i) => !matched.has(i)));
+      rows.forEach((r, i) => { r.hidden = !page.has(i); });
+      headers.forEach((th, column) => {
+        if (column === table.column) th.setAttribute("aria-sort", table.order > 0 ? "ascending" : "descending");
+        else th.removeAttribute("aria-sort");
+      });
+      const go = (p, label, name) => {
+        const button = element("button", { type: "button", textContent: label ?? String(p + 1) });
+        if (name) button.setAttribute("aria-label", name);
+        if (p === table.page && !name) button.setAttribute("aria-current", "page");
+        button.disabled = p < 0 || p >= pages;
+        button.addEventListener("click", () => { table.page = p; render(); });
+        return button;
+      };
+      const parts = [];
+      if (pages > 1) {
+        parts.push(go(table.page - 1, "‹", "previous page"));
+        let gap = false;
+        for (let p = 0; p < pages; p++) {
+          const near = p === 0 || p === pages - 1 || Math.abs(p - table.page) <= 2;
+          if (near) parts.push(go(p));
+          else if (!gap) parts.push(element("span", { className: "berth-gap", textContent: "…" }));
+          gap = !near;
+        }
+        parts.push(go(table.page + 1, "›", "next page"));
+      }
+      let count = shown.length === rows.length ? `${rows.length} in all` : `${shown.length} of ${rows.length} match`;
+      if (!shown.length) count = `none of ${rows.length} matches`;
+      if (shown.length > page.size) count += `, ${first + 1}–${first + page.size} shown`;
+      parts.push(element("span", { className: "berth-muted", textContent: count }));
+      pager.replaceChildren(...parts);
+    };
+    headers.forEach((th, column) => {
+      const button = element("button", { type: "button", className: "berth-sort" }, ...th.childNodes);
+      // A click sorts ascending, the next descending, the third back to the broker's order.
+      button.addEventListener("click", () => {
+        if (table.column !== column) [table.column, table.order] = [column, 1];
+        else if (table.order > 0) table.order = -1;
+        else [table.column, table.order] = [-1, 1];
+        table.page = 0;
+        render();
+      });
+      th.replaceChildren(button);
+    });
+    search.addEventListener("input", () => { table.query = search.value; table.page = 0; render(); });
+    size.addEventListener("change", () => {
+      table.size = Number(size.value);
+      table.page = 0;
+      remember(id, table.size);
+      render();
+    });
+    render();
+  }
   const status = (text) => {
     const e = berth.querySelector("[data-berth-status]");
     if (e) e.textContent = text;
@@ -229,6 +357,9 @@ border:1px solid var(--b-border);border-radius:var(--b-radius);font-variant-nume
       const html = await response.text();
       const checked = [...berth.querySelectorAll("input:checked")].map((i) => i.id);
       const open = [...berth.querySelectorAll("details[open][data-job]")].map((d) => d.dataset.job);
+      // Someone typing in a table's search keeps typing there in the new panel.
+      const typing = document.activeElement?.dataset?.berthSearch;
+      const caret = typing && [document.activeElement.selectionStart, document.activeElement.selectionEnd];
       const template = document.createElement("template");
       template.innerHTML = html;
       for (const id of checked) {
@@ -243,6 +374,11 @@ border:1px solid var(--b-border);border-radius:var(--b-radius);font-variant-nume
         old.replaceWith(run);
       }
       root.replaceChildren(template.content);
+      const search = typing && root.querySelector(`[data-berth-search="${typing}"]`);
+      if (search) {
+        search.focus();
+        search.setSelectionRange(...caret);
+      }
     } catch (error) {
       status(`; could not read the broker (${error.message}), trying again`);
       later(15);

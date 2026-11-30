@@ -44,10 +44,8 @@ var pages = template.Must(template.New("").Funcs(template.FuncMap{
 	"slotClass":    slotClass,
 	"outcomeClass": outcomeClass,
 	"outcomeName":  outcomeName,
-	"pagerInputs":  pagerInputs,
 	"since":        func(now int64, seconds float64) int64 { return now - int64(math.Round(seconds)) },
 	"neg":          func(f float64) float64 { return -f },
-	"pagerLinks":   pagerLinks,
 }).ParseFS(templates, "*.html"))
 
 // Handler serves / (the status page), /panel (the page's body alone, for another page to
@@ -209,54 +207,4 @@ func outcomeName(o string) string {
 		broker.Placed: "starting", broker.Claimed: "runner on its way", broker.Waiting: "waiting",
 		broker.Holding: "holding a host", broker.Unservable: "no runner", broker.BackedOff: "backed off",
 	}[o]
-}
-
-// pageRows are the rows of a table's page.
-const pageRows = 10
-
-// pagerInputs starts a paged table (id names it in the panel, n is its rows): a radio
-// button per page, the first checked, and the rules that show the checked page's rows alone
-// and mark its link. CSS alone, as a host page that embeds the panel runs none of its
-// scripts; nothing for a table of one page.
-func pagerInputs(id string, n int) template.HTML {
-	pages := (n + pageRows - 1) / pageRows
-	if pages < 2 {
-		return ""
-	}
-	var b strings.Builder
-	b.WriteString("<style>")
-	for p := 1; p <= pages; p++ {
-		r := fmt.Sprintf("#berth-%s-p%d", id, p)
-		label := fmt.Sprintf(`.berth-pager [for=berth-%s-p%d]`, id, p)
-		fmt.Fprintf(&b, "%s:checked~.berth-scroll tbody>tr:not(:nth-child(n+%d):nth-child(-n+%d)){display:none}",
-			r, (p-1)*pageRows+1, p*pageRows)
-		fmt.Fprintf(&b, "%s:checked~%s{border-color:var(--b-accent);background:var(--b-accent);color:var(--berth-on-accent,#fff)}",
-			r, label)
-		fmt.Fprintf(&b, "%s:focus-visible~%s{outline:2px solid var(--b-accent);outline-offset:1px}", r, label)
-	}
-	b.WriteString("</style>")
-	for p := 1; p <= pages; p++ {
-		checked := ""
-		if p == 1 {
-			checked = " checked"
-		}
-		fmt.Fprintf(&b, `<input type="radio" class="berth-radio" name="berth-%s-page" id="berth-%s-p%d" aria-label="page %d"%s>`,
-			id, id, p, p, checked)
-	}
-	return template.HTML(b.String()) //nolint:gosec // ids from the template, numbers
-}
-
-// pagerLinks are a paged table's page links, after the table (see pagerInputs).
-func pagerLinks(id string, n int) template.HTML {
-	pages := (n + pageRows - 1) / pageRows
-	if pages < 2 {
-		return ""
-	}
-	var b strings.Builder
-	b.WriteString(`<div class="berth-pager">`)
-	for p := 1; p <= pages; p++ {
-		fmt.Fprintf(&b, `<label for="berth-%s-p%d">%d</label>`, id, p, p)
-	}
-	fmt.Fprintf(&b, `<span class="berth-muted">%d in all, %d a page</span></div>`, n, pageRows)
-	return template.HTML(b.String()) //nolint:gosec // ids from the template, numbers
 }
