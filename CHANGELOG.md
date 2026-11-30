@@ -6,6 +6,12 @@ Unreleased section.
 
 ## Unreleased
 
+## 0.7.0 - 2026-11-30
+
+### Added
+
+- search, sort and rows a page in the status page's tables
+
 ## 0.6.0 - 2026-11-29
 
 ### Added
