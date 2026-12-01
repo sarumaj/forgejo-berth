@@ -70,7 +70,8 @@ func TestThePageShowsTheLook(t *testing.T) {
 		`<a href="https://forgejo.example.org/bob/%3Csite%3E/actions">bob/&lt;site&gt;</a> · e2e`,
 		"memory: needs 3600 MiB, 1500 MiB free", ">in 7 min</span>.", `<details data-job="2">`,
 		"and 4 more", `<span class="berth-badge berth-bad">over</span>`,
-		"assigned 3 · learned 1",
+		`<span class="berth-badge berth-chip berth-ok">assigned</span>`, "<b>3</b>", "Runners assigned",
+		"Runs learned",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q", want)
@@ -102,6 +103,23 @@ func TestAnEmptyLook(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q", want)
 		}
+	}
+}
+
+func TestTheEventsAreCardsInTheirOrder(t *testing.T) {
+	got := events(map[string]int{"zeta": 1, "failed": 2, "assigned": 3, "would_assign": 0}, false)
+	var names []string
+	for _, e := range got {
+		names = append(names, e.Name)
+	}
+	if want := "assigned failed zeta"; strings.Join(names, " ") != want {
+		t.Errorf("the cards are %q, want %q", strings.Join(names, " "), want)
+	}
+	if got[1].Class != "berth-bad" || got[2].Label != "zeta" || got[2].Class != "" {
+		t.Errorf("the cards are %+v", got)
+	}
+	if shadow := events(map[string]int{"would_assign": 0}, true); len(shadow) != 1 {
+		t.Errorf("in shadow mode the cards are %+v, want would_assign", shadow)
 	}
 }
 

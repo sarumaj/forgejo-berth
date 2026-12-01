@@ -436,17 +436,18 @@ default `state_dir` is under `/run`: a pause there does not survive the host's r
   on an SSH host the cycle writes them to a node_exporter textfile directory when one is set
   (`textfile_dir`); with the `docker` and `incus` providers they are part of the broker's
   metrics (and `metrics_file`), with a `host` label.
-- `GET /`: the status page, rendered from the state of the last look, in tabs: the hosts
-  (memory and cores reserved of their budget, each slot's state and the repository it runs),
-  each waiting job with its estimate, what its runner reserves and what the last look decided
-  for it (a runner starting, a runner on its way, waiting, holding a host, backed off, no
-  runner), with the reason each host does not fit it, the runners out, and the last 100 runs
-  learned with their peak against what was reserved; above them, when the next look comes. Each
-  table has a search (every word, in any column), headers that sort it (ascending, descending,
-  then the broker's order again) and pages of 10, 25, 50 or 100 rows or all of them, a choice
-  the browser remembers per table. The tabs are CSS alone; a small inline script runs the
-  tables, counts the times each second and reads the panel again after each look, keeping the
-  tab, the tables' search, order and page, and the details open. Without JavaScript the tables
+- `GET /`: the status page, rendered from the state of the last look, in tabs: the hosts (memory and
+  cores reserved of their budget, each slot's state and the repository it runs), each waiting job
+  with its estimate, what its runner reserves and what the last look decided for it (a runner
+  starting, a runner on its way, waiting, holding a host, backed off, no runner), with the reason
+  each host does not fit it, the runners out, and the last 100 runs learned with their peak against
+  what was reserved; above them, when the next look comes; below them, the events since the start as
+  cards (each event's name, coloured by its kind, what it counts and its count; the ones still at
+  none dimmed). Each table has a search (every word, in any column), headers that sort it
+  (ascending, descending, then the broker's order again) and pages of 10, 25, 50 or 100 rows or all
+  of them, a choice the browser remembers per table. The tabs are CSS alone; a small inline script
+  runs the tables, counts the times each second and reads the panel again after each look, keeping
+  the tab, the tables' search, order and page, and the details open. Without JavaScript the tables
   show every row and the page reloads itself each interval.
 - `GET /panel`: the page's body alone, for another page to embed (for example Forgejo's own,
   through its custom templates). Its colours are CSS custom properties the embedding page may set

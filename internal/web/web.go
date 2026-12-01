@@ -92,9 +92,48 @@ type hostView struct {
 	broker.HostState
 }
 
+// event is a counter of the broker's events as the page shows it: a card with its name as
+// the metric's label says it (the chip, coloured by Class), what it counts and its count.
 type event struct {
 	Name  string
+	Label string
+	Hint  string
+	Class string
 	Count int
+}
+
+// eventKinds describes the events the page knows, in the order it shows them: the runners'
+// way, then the learning, then what went wrong. An event it does not know follows them under
+// its name alone.
+var eventKinds = []event{
+	{Name: "assigned", Label: "Runners assigned", Hint: "a runner registered and started for a job", Class: "berth-ok"},
+	{Name: "would_assign", Label: "Runners it would assign", Hint: "in shadow mode: decided, not started", Class: "berth-accent"},
+	{Name: "released", Label: "Runners released", Hint: "their jobs waited no more", Class: ""},
+	{Name: "unused", Label: "Runners unused", Hint: "deleted without running a job", Class: ""},
+	{Name: "learned", Label: "Runs learned", Hint: "a job's memory peak recorded", Class: "berth-ok"},
+	{Name: "underestimated", Label: "Needed more than reserved", Hint: "a run's peak above its reserve", Class: "berth-warn"},
+	{Name: "unlearned", Label: "Runs not learned", Hint: "a job ran, its peak was not found", Class: "berth-warn"},
+	{Name: "backed_off", Label: "Back-offs", Hint: "a job held back, its runners went unused", Class: "berth-warn"},
+	{Name: "failed", Label: "Runners that failed", Hint: "not registered or not started", Class: "berth-bad"},
+	{Name: "abandoned", Label: "Jobs abandoned", Hint: "gone from Forgejo while a runner ran them", Class: "berth-bad"},
+}
+
+// events are the state's counters as cards: the known ones in their order, then the others.
+// Outside shadow mode the runners it would assign are none, and no card.
+func events(counts map[string]int, shadow bool) []event {
+	var out []event
+	for _, k := range eventKinds {
+		if n, ok := counts[k.Name]; ok && (n > 0 || shadow || k.Name != "would_assign") {
+			k.Count = n
+			out = append(out, k)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(counts)) {
+		if !slices.ContainsFunc(eventKinds, func(k event) bool { return k.Name == name }) {
+			out = append(out, event{Name: name, Label: strings.ReplaceAll(name, "_", " "), Count: counts[name]})
+		}
+	}
+	return out
 }
 
 func render(w http.ResponseWriter, name string, src Source) {
@@ -104,9 +143,7 @@ func render(w http.ResponseWriter, name string, src Source) {
 	for _, h := range slices.Sorted(maps.Keys(s.Hosts)) {
 		v.Hosts = append(v.Hosts, hostView{h, s.Hosts[h]})
 	}
-	for _, e := range slices.Sorted(maps.Keys(s.Counts)) {
-		v.Events = append(v.Events, event{e, s.Counts[e]})
-	}
+	v.Events = events(s.Counts, s.Shadow)
 	var buf bytes.Buffer
 	if err := pages.ExecuteTemplate(&buf, name, v); err != nil {
 		http.Error(w, "the page failed: "+err.Error(), http.StatusInternalServerError)
