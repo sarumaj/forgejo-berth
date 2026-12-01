@@ -6,6 +6,16 @@ Unreleased section.
 
 ## Unreleased
 
+## 0.8.0 - 2026-12-01
+
+### Added
+
+- the status page's events since the start as cards
+
+### Dependencies
+
+- update module go.yaml.in/yaml/v3 to v4
+
 ## 0.7.0 - 2026-11-30
 
 ### Added
