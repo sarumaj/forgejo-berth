@@ -85,7 +85,7 @@ jobs:
 
   docs:
     runs-on: docker
-    container: docker.io/library/node:24-trixie
+    container: docker.io/library/node:26-trixie
     timeout-minutes: 10
     steps:
       - name: Check out
