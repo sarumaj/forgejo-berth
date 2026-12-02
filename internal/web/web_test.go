@@ -66,7 +66,8 @@ func TestThePageShowsTheLook(t *testing.T) {
 		"<!doctype html>", `<noscript><meta http-equiv="refresh" content="10"></noscript>`,
 		`last look <span data-ago="` + now + `">3 s ago</span>, next <span data-until="`,
 		"Memory reserved: 4.4 GiB of 5.9 GiB", "width:75%",
-		"a: running · alice/app", "not answering",
+		`<a class="berth-badge berth-accent" href="#runner-x" title="its runner">a: running</a>`,
+		`<a href="https://forgejo.example.org/alice/app/actions">alice/app</a>`, "not answering",
 		`<a href="https://forgejo.example.org/bob/%3Csite%3E/actions">bob/&lt;site&gt;</a> · e2e`,
 		"memory: needs 3600 MiB, 1500 MiB free", ">in 7 min</span>.", `<details data-job="2">`,
 		"and 4 more", `<span class="berth-badge berth-bad">over</span>`,
@@ -107,7 +108,7 @@ func TestAnEmptyLook(t *testing.T) {
 }
 
 func TestTheEventsAreCardsInTheirOrder(t *testing.T) {
-	got := events(map[string]int{"zeta": 1, "failed": 2, "assigned": 3, "would_assign": 0}, false)
+	got := events(broker.State{Counts: map[string]int{"zeta": 1, "failed": 2, "assigned": 3, "would_assign": 0}})
 	var names []string
 	for _, e := range got {
 		names = append(names, e.Name)
@@ -118,7 +119,7 @@ func TestTheEventsAreCardsInTheirOrder(t *testing.T) {
 	if got[1].Class != "berth-bad" || got[2].Label != "zeta" || got[2].Class != "" {
 		t.Errorf("the cards are %+v", got)
 	}
-	if shadow := events(map[string]int{"would_assign": 0}, true); len(shadow) != 1 {
+	if shadow := events(broker.State{Counts: map[string]int{"would_assign": 0}, Shadow: true}); len(shadow) != 1 {
 		t.Errorf("in shadow mode the cards are %+v, want would_assign", shadow)
 	}
 }
@@ -135,7 +136,7 @@ func TestDurations(t *testing.T) {
 func TestTheSectionsAreTabs(t *testing.T) {
 	body := get(t, "/panel", fixed{sample(), true}).Body.String()
 	for _, want := range []string{
-		`id="berth-tab-hosts" checked>`, `<label for="berth-tab-jobs">Waiting jobs <span class="berth-badge">1</span></label>`,
+		`id="berth-tab-hosts" data-tab="hosts" checked>`, `<label for="berth-tab-jobs">Waiting jobs <span class="berth-badge">1</span></label>`,
 		`<section class="berth-pane berth-pane-learned">`,
 		// The script that counts the times and reads the panel again.
 		"document.currentScript.closest", "root.dataset.berthSrc",
@@ -151,9 +152,11 @@ func TestTheTablesSortAndSearch(t *testing.T) {
 	for _, want := range []string{
 		// The script finds the tables, and sorts their numbers by value, not by their text.
 		`<div class="berth-box" data-table="jobs">`, `<div class="berth-box" data-table="runners">`,
-		`<div class="berth-box" data-table="learned">`,
+		`<div class="berth-box" data-table="learned" data-flag-label="Only those over their reserve">`,
 		`<td class="berth-num" data-sort="200"><span data-elapsed=`, `<td class="berth-num" data-sort="3000">`,
 		`<td class="berth-num" data-sort="300">5 min</td>`, `<td class="berth-num" data-sort="4000">`,
+		// The runs over their reserve can be shown alone.
+		`<tr data-flag>`, "data-flag-label",
 		`querySelectorAll(".berth-box[data-table]")`, "localStorage",
 	} {
 		if !strings.Contains(body, want) {
@@ -167,5 +170,69 @@ func TestTheTablesSortAndSearch(t *testing.T) {
 	// A job that holds a host alone sorts after every reservation.
 	if strings.Count(body, `data-sort="Infinity"`) != 2 {
 		t.Error("a host held alone does not sort last")
+	}
+}
+
+// detailed is the sample with what the broker found besides: pages, a running job, a cycle,
+// a back-off, estimates and events.
+func detailed() broker.State {
+	s := sample()
+	s.Version, s.Started = "v1.2.3", s.LastTick-7200
+	s.Hosts["ci-1"].Slots[0].Cycle = &provider.CycleStats{Container: "a", Jobs: 12, Failures: 2, LastResetSeconds: 40}
+	s.Assignments[0].SlotState = provider.Running
+	s.Assignments[0].Running = &broker.RunningState{Task: 9, Repo: "alice/app", Name: "build", Title: "fix: <it>",
+		RunNumber: 56, URL: "https://forgejo.example.org/alice/app/actions/runs/56/jobs/0", Since: s.LastTick - 300}
+	s.Jobs[0].URL = "https://forgejo.example.org/bob/site/actions/runs/3/jobs/1"
+	s.Recent[0].URL, s.Recent[0].Ended = "javascript:alert(1)", "failure"
+	s.Backoffs = []broker.BackoffState{{JobID: 2, Unused: 3, BackedOff: true, Until: s.LastTick + 600}}
+	s.Estimates = map[string]int{"job": 1, "none": 2}
+	s.EventsHour, s.EventsDay = map[string]int{"learned": 1}, map[string]int{"learned": 1, "assigned": 2}
+	s.Events = []broker.Event{{At: s.LastTick - 60, Kind: "learned", Message: "success: a peak of 5000 MiB in 300 s",
+		Host: "ci-1", Container: "a", Job: &broker.JobRef{Repo: "alice/app", Name: "build",
+			URL: "https://forgejo.example.org/alice/app/actions/runs/55/jobs/0"}, Detail: "reserves 4000 MiB"}}
+	return s
+}
+
+func TestThePageShowsWhatTheBrokerFound(t *testing.T) {
+	body := get(t, "/panel", fixed{detailed(), true}).Body.String()
+	for _, want := range []string{
+		"forgejo-berth v1.2.3, started <span data-ago=",
+		// The slot's cycle, and the runner's job with its page.
+		`12 jobs, last reset 40 s`, `<span class="berth-badge berth-warn">2 failed in a row</span>`,
+		`<tr data-runner="x">`, `<span class="berth-badge berth-accent">running</span>`,
+		`<a href="https://forgejo.example.org/alice/app/actions/runs/56/jobs/0">build</a>`, "fix: &lt;it&gt; #56",
+		`for <span data-elapsed=`, ">5 min</span>",
+		// The waiting job's page, its back-off, the estimates.
+		`<a href="https://forgejo.example.org/bob/site/actions/runs/3/jobs/1">e2e</a>`,
+		"3 of its runners in a row went unused; tried again <span data-until=",
+		"Estimates: 1 from the job&#39;s runs, 2 unknown (a host alone each).",
+		// A run's end; a page that is no web address is not linked.
+		`<span class="berth-badge berth-bad">failure</span>`, "alice/app</a> · build</td>",
+		// The event cards open dialogs that list their events.
+		`<button type="button" class="berth-event" data-event="learned" aria-haspopup="dialog">`,
+		"1 in the last hour · 1 in the last day", `<dialog data-event="learned" aria-labelledby="berth-dialog-learned">`,
+		"success: a peak of 5000 MiB in 300 s", "ci-1/a", "reserves 4000 MiB",
+		`<a href="https://forgejo.example.org/alice/app/actions/runs/55/jobs/0">build</a>`,
+		"None kept: only the newest events", `<form method="dialog">`,
+		// The script follows the hash and keeps a dialog open.
+		`addEventListener("hashchange", route)`, `querySelector("dialog[open]")`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the panel lacks %q", want)
+		}
+	}
+	if strings.Contains(body, "javascript:") {
+		t.Error("a page that is no web address is linked")
+	}
+}
+
+func TestAnIdleRunnerShowsTheJobsItMayTake(t *testing.T) {
+	s := sample()
+	s.Assignments[0].SlotState = provider.Assigned
+	body := get(t, "/panel", fixed{s, true}).Body.String()
+	for _, want := range []string{`<span class="berth-badge ">waiting for its job</span>`, "may take", "and 4 more"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the panel lacks %q", want)
+		}
 	}
 }

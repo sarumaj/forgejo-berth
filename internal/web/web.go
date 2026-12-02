@@ -41,11 +41,15 @@ var pages = template.Must(template.New("").Funcs(template.FuncMap{
 	"minus":        func(a, b int) int { return a - b },
 	"refresh":      func(interval float64) int { return max(5, int(math.Ceil(interval))) },
 	"repoLink":     repoLink,
+	"jobLink":      jobLink,
+	"slotName":     slotName,
+	"endClass":     endClass,
 	"slotClass":    slotClass,
 	"outcomeClass": outcomeClass,
 	"outcomeName":  outcomeName,
 	"since":        func(now int64, seconds float64) int64 { return now - int64(math.Round(seconds)) },
 	"neg":          func(f float64) float64 { return -f },
+	"elapsed":      func(now, t int64) string { return duration(float64(now - t)) },
 }).ParseFS(templates, "*.html"))
 
 // Handler serves / (the status page), /panel (the page's body alone, for another page to
@@ -85,6 +89,22 @@ type view struct {
 	Healthy bool
 	Hosts   []hostView
 	Events  []event
+	// Backoffs are the jobs' back-offs by job id, Estimates the waiting jobs by where their
+	// estimate came from (only the sources some have).
+	Backoffs  map[int64]broker.BackoffState
+	Estimates []estimate
+}
+
+// estimate is how many waiting jobs' estimates came from a source, as the page says it.
+type estimate struct {
+	Source string
+	Count  int
+}
+
+// estimateSources say the sources of the estimates, in the broker's order.
+var estimateSources = []struct{ name, label string }{
+	{"job", "from the job's runs"}, {"family", "from its matrix family"},
+	{"repo", "from its repository"}, {"none", "unknown (a host alone each)"},
 }
 
 type hostView struct {
@@ -93,13 +113,18 @@ type hostView struct {
 }
 
 // event is a counter of the broker's events as the page shows it: a card with its name as
-// the metric's label says it (the chip, coloured by Class), what it counts and its count.
+// the metric's label says it (the chip, coloured by Class), what it counts, its count since
+// the start and of the last hour and day, and the events of its kind kept (newest first),
+// which its dialog lists.
 type event struct {
 	Name  string
 	Label string
 	Hint  string
 	Class string
 	Count int
+	Hour  int
+	Day   int
+	List  []broker.Event
 }
 
 // eventKinds describes the events the page knows, in the order it shows them: the runners'
@@ -118,19 +143,28 @@ var eventKinds = []event{
 	{Name: "abandoned", Label: "Jobs abandoned", Hint: "gone from Forgejo while a runner ran them", Class: "berth-bad"},
 }
 
-// events are the state's counters as cards: the known ones in their order, then the others.
-// Outside shadow mode the runners it would assign are none, and no card.
-func events(counts map[string]int, shadow bool) []event {
+// events are the state's counters as cards: the known ones in their order, then the others,
+// each with its recent counts and events. Outside shadow mode the runners it would assign
+// are none, and no card.
+func events(s broker.State) []event {
 	var out []event
 	for _, k := range eventKinds {
-		if n, ok := counts[k.Name]; ok && (n > 0 || shadow || k.Name != "would_assign") {
+		if n, ok := s.Counts[k.Name]; ok && (n > 0 || s.Shadow || k.Name != "would_assign") {
 			k.Count = n
 			out = append(out, k)
 		}
 	}
-	for _, name := range slices.Sorted(maps.Keys(counts)) {
+	for _, name := range slices.Sorted(maps.Keys(s.Counts)) {
 		if !slices.ContainsFunc(eventKinds, func(k event) bool { return k.Name == name }) {
-			out = append(out, event{Name: name, Label: strings.ReplaceAll(name, "_", " "), Count: counts[name]})
+			out = append(out, event{Name: name, Label: strings.ReplaceAll(name, "_", " "), Count: s.Counts[name]})
+		}
+	}
+	for i := range out {
+		out[i].Hour, out[i].Day = s.EventsHour[out[i].Name], s.EventsDay[out[i].Name]
+		for _, e := range s.Events {
+			if e.Kind == out[i].Name {
+				out[i].List = append(out[i].List, e)
+			}
 		}
 	}
 	return out
@@ -143,7 +177,16 @@ func render(w http.ResponseWriter, name string, src Source) {
 	for _, h := range slices.Sorted(maps.Keys(s.Hosts)) {
 		v.Hosts = append(v.Hosts, hostView{h, s.Hosts[h]})
 	}
-	v.Events = events(s.Counts, s.Shadow)
+	v.Events = events(s)
+	v.Backoffs = map[int64]broker.BackoffState{}
+	for _, b := range s.Backoffs {
+		v.Backoffs[b.JobID] = b
+	}
+	for _, src := range estimateSources {
+		if n := s.Estimates[src.name]; n > 0 {
+			v.Estimates = append(v.Estimates, estimate{src.label, n})
+		}
+	}
 	var buf bytes.Buffer
 	if err := pages.ExecuteTemplate(&buf, name, v); err != nil {
 		http.Error(w, "the page failed: "+err.Error(), http.StatusInternalServerError)
@@ -213,6 +256,42 @@ func repoLink(base, repo string) template.HTML {
 	}
 	href := html.EscapeString(base + path + "/actions")
 	return template.HTML(`<a href="` + href + `">` + text + `</a>`) //nolint:gosec // escaped above
+}
+
+// jobLink names a job, linked to its page where the broker found it (an http(s) address
+// only).
+func jobLink(name, link string) template.HTML {
+	text := html.EscapeString(name)
+	if !strings.HasPrefix(link, "https://") && !strings.HasPrefix(link, "http://") {
+		return template.HTML(text) //nolint:gosec // escaped above
+	}
+	return template.HTML(`<a href="` + html.EscapeString(link) + `">` + text + `</a>`) //nolint:gosec // escaped above
+}
+
+// slotName says what a runner's slot does, as people read it.
+func slotName(state string) string {
+	switch state {
+	case provider.Pending:
+		return "handed over"
+	case provider.Assigned:
+		return "waiting for its job"
+	case provider.Running:
+		return "running"
+	case "":
+		return "not reported"
+	}
+	return state
+}
+
+// endClass colours a job's end.
+func endClass(end string) string {
+	switch end {
+	case "success":
+		return "berth-ok"
+	case "failure":
+		return "berth-bad"
+	}
+	return ""
 }
 
 func slotClass(s broker.SlotState) string {
