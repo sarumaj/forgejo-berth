@@ -31,6 +31,10 @@ CREATE TABLE IF NOT EXISTS backoffs (job INTEGER PRIMARY KEY, data TEXT NOT NULL
 // without them (NULL) has no CPU figures.
 var cpuColumns = []string{"cpu_cores", "cpu_pressure"}
 
+// runColumns are added to a database made before forgejo-berth kept a run's link and end; a
+// run without them (NULL) has neither.
+var runColumns = []string{"url", "ended"}
+
 // ErrReadOnly is returned by the writes of a history opened read-only.
 var ErrReadOnly = errors.New("the history is read-only")
 
@@ -39,9 +43,10 @@ type History struct {
 	path     string
 	db       *sql.DB
 	readOnly bool
-	// cpu tells whether the runs table has the CPU columns (a read-only older database may
-	// lack them).
+	// cpu tells whether the runs table has the CPU columns, run whether it has the run's
+	// link and end (a read-only older database may lack them).
 	cpu bool
+	run bool
 }
 
 // Run is one finished job.
@@ -57,6 +62,10 @@ type Run struct {
 	// the share of its run time some of its tasks waited for a CPU; 0 when not measured.
 	CPUCores    float64
 	CPUPressure float64
+	// URL is the job's page in Forgejo, Ended how it ended there (success, failure); "" when
+	// not known.
+	URL   string
+	Ended string
 }
 
 // Open opens (and creates) the database at path; readOnly opens an existing one for reading
@@ -84,21 +93,34 @@ func Open(path string, readOnly bool) (*History, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("history %s: %w", path, err)
 	}
-	h.cpu = true
-	for _, c := range cpuColumns {
-		if columns[c] {
-			continue
-		}
-		if readOnly {
-			h.cpu = false
-			continue
-		}
-		if _, err := db.Exec("ALTER TABLE runs ADD COLUMN " + c + " REAL"); err != nil {
-			_ = db.Close()
-			return nil, fmt.Errorf("history %s: %w", path, err)
-		}
+	if h.cpu, err = h.addColumns(columns, cpuColumns, "REAL"); err == nil {
+		h.run, err = h.addColumns(columns, runColumns, "TEXT")
+	}
+	if err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("history %s: %w", path, err)
 	}
 	return h, nil
+}
+
+// addColumns adds the columns the runs table lacks; it tells whether the table has them all
+// (a read-only database is left as it is).
+func (h *History) addColumns(have map[string]bool, columns []string, kind string) (bool, error) {
+	all := true
+	for _, c := range columns {
+		if have[c] {
+			continue
+		}
+		if h.readOnly {
+			all = false
+			continue
+		}
+		// c and kind are constants of this file, never input.
+		if _, err := h.db.Exec("ALTER TABLE runs ADD COLUMN " + c + " " + kind); err != nil {
+			return false, err
+		}
+	}
+	return all, nil
 }
 
 // columns returns the runs table's columns.
@@ -142,13 +164,19 @@ func (h *History) Record(r Run) error {
 	if h.readOnly {
 		return ErrReadOnly
 	}
-	var cores, pressure any
+	var cores, pressure, link, ended any
 	if r.CPUCores > 0 {
 		cores, pressure = r.CPUCores, r.CPUPressure
 	}
+	if r.URL != "" {
+		link = r.URL
+	}
+	if r.Ended != "" {
+		ended = r.Ended
+	}
 	_, err := h.db.Exec("INSERT INTO runs (repo, name, family, at, peak_mib, reserved_mib, seconds, host,"+
-		" cpu_cores, cpu_pressure) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-		r.Repo, r.Name, r.Family, r.At, r.PeakMiB, r.ReservedMiB, r.Seconds, r.Host, cores, pressure)
+		" cpu_cores, cpu_pressure, url, ended) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		r.Repo, r.Name, r.Family, r.At, r.PeakMiB, r.ReservedMiB, r.Seconds, r.Host, cores, pressure, link, ended)
 	return err
 }
 
@@ -224,8 +252,12 @@ func (h *History) Recent(limit int) ([]Run, error) {
 	if h.cpu {
 		cpu = "COALESCE(cpu_cores, 0), COALESCE(cpu_pressure, 0)"
 	}
+	run := "'', ''"
+	if h.run {
+		run = "COALESCE(url, ''), COALESCE(ended, '')"
+	}
 	rows, err := h.db.Query("SELECT repo, name, family, at, peak_mib, reserved_mib, seconds, host, "+cpu+
-		" FROM runs ORDER BY at DESC LIMIT ?", limit)
+		", "+run+" FROM runs ORDER BY at DESC LIMIT ?", limit)
 	if err != nil {
 		return nil, err
 	}
@@ -234,7 +266,7 @@ func (h *History) Recent(limit int) ([]Run, error) {
 	for rows.Next() {
 		var r Run
 		if err := rows.Scan(&r.Repo, &r.Name, &r.Family, &r.At, &r.PeakMiB, &r.ReservedMiB, &r.Seconds, &r.Host,
-			&r.CPUCores, &r.CPUPressure); err != nil {
+			&r.CPUCores, &r.CPUPressure, &r.URL, &r.Ended); err != nil {
 			return nil, err
 		}
 		runs = append(runs, r)

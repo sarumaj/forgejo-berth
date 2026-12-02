@@ -217,7 +217,7 @@ func TestCPUIsRecordedAndEstimated(t *testing.T) {
 	}
 }
 
-func TestAnOlderDatabaseGetsTheCPUColumns(t *testing.T) {
+func TestAnOlderDatabaseGetsTheNewColumns(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "old.sqlite")
 	old, err := Open(path, false)
 	if err != nil {
@@ -239,6 +239,9 @@ func TestAnOlderDatabaseGetsTheCPUColumns(t *testing.T) {
 	if _, _, found, err := ro.EstimateCores("a/b", "x", "x", 0, 5); err != nil || found {
 		t.Fatalf("a read-only older database: %v %v", found, err)
 	}
+	if runs, err := ro.Recent(5); err != nil || len(runs) != 1 || runs[0].URL != "" || runs[0].Ended != "" {
+		t.Fatalf("a read-only older database's recent runs: %+v %v", runs, err)
+	}
 	if peak, _, found, _ := ro.Estimate("a/b", "x", "x", 0, 5); !found || peak != 100 {
 		t.Fatal("its memory history is lost")
 	}
@@ -251,6 +254,13 @@ func TestAnOlderDatabaseGetsTheCPUColumns(t *testing.T) {
 	record(t, h, Run{Repo: "a/b", Name: "x", Family: "x", At: 2, PeakMiB: 1, CPUCores: 1.5})
 	if cores, _, found, _ := h.EstimateCores("a/b", "x", "x", 0, 5); !found || cores != 1.5 {
 		t.Fatal("the migrated database does not keep CPU figures")
+	}
+	record(t, h, Run{Repo: "a/b", Name: "y", Family: "y", At: 3, PeakMiB: 1, URL: "https://f.example/a/b/actions/runs/7/jobs/0",
+		Ended: "failure"})
+	runs, err := h.Recent(5)
+	if err != nil || len(runs) != 3 || runs[0].URL != "https://f.example/a/b/actions/runs/7/jobs/0" ||
+		runs[0].Ended != "failure" || runs[2].URL != "" {
+		t.Fatalf("the migrated database's runs: %+v %v", runs, err)
 	}
 }
 
