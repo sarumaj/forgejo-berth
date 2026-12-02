@@ -36,15 +36,46 @@ type fakeForge struct {
 	statuses  map[int64]string
 	statusErr error
 	looked    int
+	// taskNames are the running tasks' jobs' names; runOf the runs of jobs no longer
+	// waiting, linkErr the runs whose jobs cannot be read, linked the runs read.
+	taskNames map[int64]string
+	runOf     map[int64]int64
+	linkErr   map[int64]bool
+	linked    []int64
 }
 
-func (f *fakeForge) TaskStatus(_ context.Context, _ string, task int64) (string, bool, error) {
+func (f *fakeForge) TaskStatus(_ context.Context, repo string, task int64) (Task, bool, error) {
 	f.looked++
 	if f.statusErr != nil {
-		return "", false, f.statusErr
+		return Task{}, false, f.statusErr
 	}
 	status, ok := f.statuses[task]
-	return status, ok, nil
+	if !ok {
+		return Task{}, false, nil
+	}
+	return Task{Status: status, Name: f.taskNames[task], Title: "a run", RunNumber: task,
+		URL: fmt.Sprintf("https://forgejo.example.org/%s/actions/runs/%d", repo, task)}, true, nil
+}
+
+// JobLinks gives each job of the run a page, unless the run is in linkErr; linked counts
+// the runs read.
+func (f *fakeForge) JobLinks(_ context.Context, repo string, run int64) (map[int64]string, error) {
+	f.linked = append(f.linked, run)
+	if f.linkErr[run] {
+		return nil, errors.New("HTTP 404")
+	}
+	links := map[int64]string{}
+	for i, j := range f.jobs {
+		if j.RunID == run {
+			links[j.ID] = fmt.Sprintf("https://forgejo.example.org/%s/actions/runs/%d/jobs/%d", repo, run, i)
+		}
+	}
+	for id, r := range f.runOf {
+		if r == run {
+			links[id] = fmt.Sprintf("https://forgejo.example.org/%s/actions/runs/%d/jobs/%d", repo, run, id)
+		}
+	}
+	return links, nil
 }
 
 func (f *fakeForge) WaitingJobs(context.Context) ([]Job, error) { return slices.Clone(f.jobs), nil }
@@ -197,7 +228,8 @@ func TestANewJobGetsItsOwnersRunnerOnAHostAlone(t *testing.T) {
 	if !reflect.DeepEqual(state.Hosts["ci-1"], wantHost) {
 		t.Fatalf("state %+v", state.Hosts)
 	}
-	wantJob := JobState{JobRef: JobRef{ID: 7, RunID: 70, Repo: "alice/app", Name: "test"},
+	wantJob := JobState{JobRef: JobRef{ID: 7, RunID: 70, Repo: "alice/app", Name: "test",
+		URL: "https://forgejo.example.org/alice/app/actions/runs/70/jobs/0"},
 		RunsOn: []string{"ubuntu-latest"}, EstimateSource: "none", Outcome: Placed,
 		Reason: "a runner starts on ci-1/ci", Host: "ci-1", Container: "ci", ReserveMiB: 6000, Exclusive: true}
 	if len(state.Jobs) != 1 || !reflect.DeepEqual(state.Jobs[0], wantJob) {

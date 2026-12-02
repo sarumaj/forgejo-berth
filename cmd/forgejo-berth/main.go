@@ -218,6 +218,7 @@ func serve(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 		Provider: slots,
 		History:  hist,
 		Log:      log,
+		Version:  version,
 	})
 	if err != nil {
 		return err
