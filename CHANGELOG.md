@@ -6,6 +6,14 @@ Unreleased section.
 
 ## Unreleased
 
+## 0.9.0 - 2026-12-02
+
+### Added
+
+- the status page's events open dialogs, the runners show their jobs
+- the broker keeps its events, the jobs' pages and what each runner runs
+- **history:** keep a learned run's job page and how it ended
+
 ## 0.8.0 - 2026-12-01
 
 ### Added
