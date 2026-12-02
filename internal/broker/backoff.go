@@ -4,6 +4,7 @@ package broker
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
 	"math"
 	"slices"
@@ -161,7 +162,9 @@ func (b *Broker) updateBackoffs(jobs []Job, now float64) {
 			if e.Unused >= runs {
 				seconds := b.backoffSeconds(e.Unused)
 				e.Until, e.Retried = now+seconds, false
-				b.counts["backed_off"]++
+				b.note("backed_off", now, Event{Job: b.jobRef(j), Host: a.Host, Container: a.Container,
+					Message: fmt.Sprintf("held back for %.0f min", seconds/60),
+					Detail:  fmt.Sprintf("%d runners in a row went unused while it waited", e.Unused)})
 				msg := "backed off: its runners go unused while it waits"
 				if b.shadow {
 					msg = "would back off: its runners go unused while it waits"

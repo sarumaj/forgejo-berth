@@ -313,7 +313,7 @@ func TestAGlobalRunnerGoneUnusedCountsForEveryJobItCovered(t *testing.T) {
 	}
 	state, _ := json.Marshal(h.Snapshot())
 	if !strings.Contains(string(state), `"backoffs":[{"job_id":5,"run_id":50,"repo":"carol/site","name":"test",`+
-		`"unused":3,"backed_off":true,`) {
+		`"url":"https://forgejo.example.org/carol/site/actions/runs/50/jobs/0","unused":3,"backed_off":true,`) {
 		t.Fatalf("state %s", state)
 	}
 }

@@ -77,11 +77,28 @@ type Forge interface {
 	TaskJob(ctx context.Context, task int64, candidates []Job) (job Job, end string, found bool, err error)
 }
 
-// TaskChecker is a Forge that tells how a running task stands: its status (running,
-// success, failure, cancelled, ...) and whether it is there at all (a deleted run's tasks are
-// not). The broker gives up the runners of jobs gone so (abandonGone).
+// Task is a task (a job run by a runner) as Forgejo tells it.
+type Task struct {
+	// Status is running, success, failure, cancelled, ...; "" when not known.
+	Status string
+	// Name is its job's name, Title its run's title, RunNumber the run's number in its
+	// repository and URL the run's page.
+	Name      string
+	Title     string
+	RunNumber int64
+	URL       string
+}
+
+// TaskChecker is a Forge that tells how a running task stands: its status, its job and run,
+// and whether it is there at all (a deleted run's tasks are not). The broker gives up the
+// runners of jobs gone so (abandonGone), and shows what each runner runs.
 type TaskChecker interface {
-	TaskStatus(ctx context.Context, repo string, task int64) (status string, found bool, err error)
+	TaskStatus(ctx context.Context, repo string, id int64) (task Task, found bool, err error)
+}
+
+// JobLinker is a Forge that tells the pages of a run's jobs, by job id, for the status page.
+type JobLinker interface {
+	JobLinks(ctx context.Context, repo string, run int64) (map[int64]string, error)
 }
 
 // Broker is one look at the jobs and the slots after another.
@@ -121,6 +138,19 @@ type Broker struct {
 	decisions []Decision
 	seen      []provider.Slot
 	estimates map[int64]jobEstimate
+	// events are the last events (oldest first), times each kind's of the last day; started
+	// is when the broker started, version its version, both for the state.
+	events  []Event
+	times   map[string][]float64
+	started float64
+	version string
+	// links are the jobs' pages, by job id; linkTried when each run's were last read.
+	links     map[int64]string
+	linkTried map[int64]float64
+	// tasks are what the runners run as Forgejo told it, runningSince since when they run,
+	// by assignment.
+	tasks        map[string]Task
+	runningSince map[string]float64
 }
 
 // jobEstimate is a waiting job's learned peak (0: none) and where it came from.
@@ -137,28 +167,36 @@ type Options struct {
 	Log      *slog.Logger
 	// Now is the clock (time.Now when nil).
 	Now func() time.Time
+	// Version is the broker's version, for the state.
+	Version string
 }
 
 // New makes a broker; it takes over the assignments kept in the history.
 func New(cfg *config.Config, o Options) (*Broker, error) {
 	b := &Broker{
-		cfg:       cfg,
-		forge:     o.Forge,
-		slots:     o.Provider,
-		history:   o.History,
-		log:       o.Log,
-		now:       o.Now,
-		shadow:    cfg.Shadow || o.History.ReadOnly(),
-		counts:    map[string]int{},
-		sources:   map[string]int{},
-		reachable: map[string]bool{},
-		orphaned:  map[string]int{},
-		released:  map[string]bool{},
-		gone:      map[string]int{},
-		lookedAt:  map[string]float64{},
-		abandoned: map[string]bool{},
-		firstSeen: map[int64]float64{},
-		backoffs:  map[int64]Backoff{},
+		cfg:          cfg,
+		forge:        o.Forge,
+		slots:        o.Provider,
+		history:      o.History,
+		log:          o.Log,
+		now:          o.Now,
+		shadow:       cfg.Shadow || o.History.ReadOnly(),
+		counts:       map[string]int{},
+		sources:      map[string]int{},
+		reachable:    map[string]bool{},
+		orphaned:     map[string]int{},
+		released:     map[string]bool{},
+		gone:         map[string]int{},
+		lookedAt:     map[string]float64{},
+		abandoned:    map[string]bool{},
+		firstSeen:    map[int64]float64{},
+		backoffs:     map[int64]Backoff{},
+		times:        map[string][]float64{},
+		version:      o.Version,
+		links:        map[int64]string{},
+		linkTried:    map[int64]float64{},
+		tasks:        map[string]Task{},
+		runningSince: map[string]float64{},
 	}
 	if b.log == nil {
 		b.log = slog.Default()
@@ -166,6 +204,7 @@ func New(cfg *config.Config, o Options) (*Broker, error) {
 	if b.now == nil {
 		b.now = time.Now
 	}
+	b.started = b.clock()
 	for _, e := range Events {
 		b.counts[e] = 0
 	}
@@ -245,6 +284,7 @@ func (b *Broker) Tick(ctx context.Context) error {
 	for _, s := range seen {
 		b.settle(ctx, s, now)
 	}
+	b.watchRunning(seen, now)
 	b.forgetLost(ctx, seen, now)
 	jobs, err := b.forge.WaitingJobs(ctx)
 	if err != nil {
@@ -283,6 +323,7 @@ func (b *Broker) Tick(ctx context.Context) error {
 		}
 	}
 	b.firstSeen = firstSeen
+	b.linkJobs(ctx, jobs, now)
 	b.updateBackoffs(jobs, now)
 	b.releaseOrphans(ctx, seen, jobs, now)
 	b.abandonGone(ctx, seen, now)
@@ -396,15 +437,22 @@ func (b *Broker) settle(ctx context.Context, s provider.Slot, now float64) {
 	delete(b.assigned, a.ID)
 	b.drop(a.ID)
 	where := []any{"host", s.Host, "container", s.Container, "assignment", a.ID}
+	at := Event{Host: s.Host, Container: s.Container}
 	if s.Unused {
-		b.counts["unused"]++
+		e := at
+		e.Message = "its runner took none of its jobs and was deleted"
+		e.Job, e.Detail = b.candidates(a)
+		b.note("unused", now, e)
 		b.noteUnused(a, now)
 		b.delete(ctx, a)
 		return
 	}
 	if s.Task == 0 {
 		// It ran a job, but its journal had no task line: the runner's log may have changed.
-		b.counts["unlearned"]++
+		e := at
+		e.Message = "its runner ran a job, but its journal names no task"
+		e.Job, e.Detail = b.candidates(a)
+		b.note("unlearned", now, e)
 		b.log.Warn("ran a job, no task line in its journal; not learned", where...)
 		b.delete(ctx, a)
 		return
@@ -415,12 +463,19 @@ func (b *Broker) settle(ctx context.Context, s provider.Slot, now float64) {
 	if err != nil {
 		// Its run was deleted meanwhile: nothing to learn, the look goes on.
 		b.log.Warn("task not looked up; not learned", append(where, "task", s.Task, "error", err)...)
-		b.counts["unlearned"]++
+		e := at
+		e.Message = fmt.Sprintf("task %d could not be looked up (its run deleted?)", s.Task)
+		e.Job, _ = b.candidates(a)
+		e.Detail = err.Error()
+		b.note("unlearned", now, e)
 		return
 	}
 	if !found {
 		b.log.Warn("the task is none of its jobs; not learned", append(where, "task", s.Task)...)
-		b.counts["unlearned"]++
+		e := at
+		e.Message = fmt.Sprintf("task %d is none of the jobs its runner was registered for", s.Task)
+		e.Job, e.Detail = b.candidates(a)
+		b.note("unlearned", now, e)
 		return
 	}
 	where = append(where, "repo", job.Repo, "job", job.Name)
@@ -443,16 +498,21 @@ func (b *Broker) settle(ctx context.Context, s provider.Slot, now float64) {
 	err = b.history.Record(history.Run{
 		Repo: job.Repo, Name: job.Name, Family: job.Family(), At: now,
 		PeakMiB: s.PeakMiB, ReservedMiB: reserved, Seconds: s.Seconds, Host: s.Host,
-		CPUCores: s.CPUCores, CPUPressure: s.CPUPressure,
+		CPUCores: s.CPUCores, CPUPressure: s.CPUPressure, URL: b.links[job.ID], Ended: end,
 	})
 	if err != nil {
 		b.log.Error("not recorded", append(where, "error", err)...)
 		return
 	}
-	b.counts["learned"]++
+	e := at
+	e.Job = b.jobRef(job)
+	e.Message = fmt.Sprintf("%s: a peak of %d MiB in %.0f s", end, s.PeakMiB, s.Seconds)
+	e.Detail = reserve(reserved, reserved == 0)
+	b.note("learned", now, e)
 	if reserved > 0 && s.PeakMiB > reserved {
 		// Learned for the next run already; counted, as many mean the margins are too small.
-		b.counts["underestimated"]++
+		e.Message = fmt.Sprintf("a peak of %d MiB, %d MiB more than reserved", s.PeakMiB, s.PeakMiB-reserved)
+		b.note("underestimated", now, e)
 		b.log.Warn("needed more than reserved", append(where, "peak_mib", s.PeakMiB, "reserved_mib", reserved)...)
 	}
 	b.log.Info("learned", append(where, "peak_mib", s.PeakMiB, "seconds", s.Seconds,
@@ -500,7 +560,9 @@ func (b *Broker) releaseOrphans(ctx context.Context, seen []provider.Slot, jobs 
 			continue
 		}
 		b.released[a.ID] = true
-		b.counts["released"]++
+		e := Event{Host: a.Host, Container: a.Container, Message: "its runner was released, none of its jobs waits"}
+		e.Job, e.Detail = b.candidates(a)
+		b.note("released", now, e)
 		b.log.Info("released, its jobs wait no more", where...)
 	}
 }
@@ -527,12 +589,16 @@ func (b *Broker) abandonGone(ctx context.Context, seen []provider.Slot, now floa
 			continue
 		}
 		b.lookedAt[id] = now
-		status, found, err := checker.TaskStatus(ctx, s.RunningRepo, s.RunningTask)
+		task, found, err := checker.TaskStatus(ctx, s.RunningRepo, s.RunningTask)
+		status := task.Status
 		where := []any{"host", s.Host, "container", s.Container, "assignment", id, "repo", s.RunningRepo,
 			"task", s.RunningTask}
 		if err != nil {
 			b.log.Warn("its task could not be looked up", append(where, "error", err)...)
 			continue
+		}
+		if found {
+			b.tasks[id] = task
 		}
 		why, looks := "", goneLooks
 		switch {
@@ -571,7 +637,13 @@ func (b *Broker) abandonGone(ctx context.Context, seen []provider.Slot, now floa
 			continue
 		}
 		b.abandoned[id] = true
-		b.counts["abandoned"]++
+		e := Event{Host: s.Host, Container: s.Container, Message: "its job was abandoned: " + why,
+			Detail: fmt.Sprintf("task %d", s.RunningTask)}
+		e.Job = &JobRef{Repo: s.RunningRepo, Name: task.Name, URL: task.URL}
+		if e.Job.Name == "" {
+			e.Job.Name = fmt.Sprintf("task %d", s.RunningTask)
+		}
+		b.note("abandoned", now, e)
 		b.log.Warn("abandoned its job, gone from Forgejo", where...)
 	}
 	// What no slot runs any more is forgotten.
@@ -625,8 +697,17 @@ func (b *Broker) start(ctx context.Context, p Placement, now float64) {
 	id := fmt.Sprintf("%s-%s-%d-%d", p.Host, p.Container, int64(now), p.Job.ID)
 	where := []any{"host", p.Host, "container", p.Container, "repo", p.Job.Repo, "job", p.Job.Name,
 		"scope", p.Scope, "labels", strings.Join(p.Labels, ","), "reserve_mib", p.ReserveMiB, "exclusive", p.Exclusive}
+	at := Event{Host: p.Host, Container: p.Container, Job: b.jobRef(p.Job),
+		Detail: fmt.Sprintf("%s, %s (%s)", reserve(p.ReserveMiB, p.Exclusive), p.Scope, strings.Join(p.Labels, ", "))}
+	failed := func(msg string, err error) {
+		e := at
+		e.Message, e.Detail = msg, err.Error()
+		b.note("failed", now, e)
+	}
 	if b.shadow {
-		b.counts["would_assign"]++
+		e := at
+		e.Message = "would assign a runner"
+		b.note("would_assign", now, e)
 		b.log.Info("would assign a runner", where...)
 		return
 	}
@@ -636,7 +717,7 @@ func (b *Broker) start(ctx context.Context, p Placement, now float64) {
 	}
 	runner, err := b.forge.Register(ctx, p.Scope, b.cfg.RunnerPrefix+id)
 	if err != nil {
-		b.counts["failed"]++
+		failed("no runner registered", err)
 		b.log.Error("no runner registered", append(where, "error", err)...)
 		return
 	}
@@ -652,7 +733,7 @@ func (b *Broker) start(ctx context.Context, p Placement, now float64) {
 		err = b.history.Hold(a.ID, data)
 	}
 	if err != nil {
-		b.counts["failed"]++
+		failed("the assignment was not kept", err)
 		b.log.Error("the assignment was not kept", append(where, "error", err)...)
 		b.delete(ctx, a)
 		return
@@ -665,14 +746,16 @@ func (b *Broker) start(ctx context.Context, p Placement, now float64) {
 	// The token is no longer needed: the slot has it, or the runner goes.
 	runner.Token, handoff.Token = "", ""
 	if err != nil {
-		b.counts["failed"]++
+		failed("the slot did not take the runner", err)
 		b.log.Error("not assigned", append(where, "error", err)...)
 		b.drop(a.ID)
 		b.delete(ctx, a)
 		return
 	}
 	b.assigned[id] = a
-	b.counts["assigned"]++
+	e := at
+	e.Message = "a runner was registered and started"
+	b.note("assigned", now, e)
 	b.log.Info("assigned a runner", append(where, "assignment", id)...)
 }
 

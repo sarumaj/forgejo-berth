@@ -788,12 +788,18 @@ logs that it would.
   `interval_seconds`, `starve_seconds`, `forgejo_url` (`forgejo.web_url`), `waiting`,
   `unservable`, `hosts` with `reachable`, `reserved_mib`, `memory_mib`, the cores, `max_jobs`,
   `features` and `slots` (as the host reported them: `container`, `state`, `assignment`,
-  `paused`, `running_repo`, `running_task`), `assignments` without tokens (with the first three
-  of their `candidates` and `candidate_count`), `jobs` (each waiting job and its
-  [decision](#decisions)), `recent` (the last 100 runs learned), `counts`, `estimates`,
-  `jobs_learned`,
-  `backoffs` (each job counted: `job_id`, `run_id`, `repo`, `name`, `unused`, `backed_off`,
-  `until`), and `cycles`, the broker's own cycles as their metrics show them). The same
+  `paused`, `running_repo`, `running_task`, and `cycle`, its reset cycle where the broker runs
+  it), `assignments` without tokens (with the first three of their `candidates` and
+  `candidate_count`, `slot_state`, and `running`: the task its runner runs, with its job's
+  `name`, its run's `title` and `run_number`, its `status` and `url` as Forgejo told them, and
+  `since`), `jobs` (each waiting job and its [decision](#decisions)), `recent` (the last 100 runs
+  learned, with `url` and `ended` where kept), `counts`, `events_hour` and `events_day` (the
+  events of each kind of the last hour and day), `events` (the last 200 events, newest first:
+  `at`, `kind`, `message`, `host`, `container`, `job`, `detail`), `estimates`, `jobs_learned`,
+  `backoffs` (each job counted: `job_id`, `run_id`, `repo`, `name`, `url`, `unused`,
+  `backed_off`, `until`), `cycles`, the broker's own cycles as their metrics show them,
+  `started` and `version`). A job (`id`, `run_id`, `repo`, `name`) has its page (`url`) once
+  the broker found it (below). The same
   document can be written to `state_file` atomically, for tools that read files, and the
   metrics to `metrics_file` (a node_exporter textfile collector's `.prom` file).
 - `GET /healthz`: 200 while the last look is younger than three intervals.
@@ -811,7 +817,29 @@ logs that it would.
   `--berth-surface`, `--berth-accent`, `--berth-on-accent`, `--berth-ok`, `--berth-warn`,
   `--berth-bad`, `--berth-radius`, and `--berth-font-size`): the page sets them for light and
   dark, an embedding page to its theme's; unset, each falls back to one that reads on either.
-  Repository names link to their Actions on `forgejo.web_url`. Neither is cached (`Cache-Control: no-store`).
+  Repository names link to their Actions on `forgejo.web_url`, jobs to their pages. The event
+  cards are buttons that open a `<dialog>` each with the events of their kind kept. The
+  address's hash names a tab (`#hosts`, `#jobs`, `#runners`, `#learned`), a runner
+  (`#runner-<assignment>`, its row shown and marked) or a dialog (`#event-<name>`); choosing a tab
+  or an event replaces it (no history entry). While a dialog is open the panel is not read again
+  (it would close it), only after. `--berth-bg` is the dialogs' background (the page's `Canvas`
+  without it). Neither is cached (`Cache-Control: no-store`).
+
+  The jobs' pages: each look reads the jobs of the runs of the waiting jobs and of the runners'
+  candidates whose pages it has not found (`GET /repos/{owner}/{repo}/actions/runs/{run}/jobs`,
+  their `html_url` without its `/attempt/<n>`, which Forgejo sends on to the latest attempt), at
+  most 10 runs a look, a run again after 5 minutes when it failed; pages of jobs neither waiting
+  nor a candidate are forgotten. A run learned keeps its job's page and its end in the history
+  (columns `url`, `ended`, added to an older database). What a runner runs comes from the look at
+  its task for [abandoning](#abandoning-a-job-gone-from-forgejo): the task's job name, run title,
+  number and page; the page is the job's where one of its candidates has that name, else the
+  run's.
+
+  The events: each counter's event is also kept, the last 200 of all kinds, with when, where
+  (host and slot), what happened, the job and the details (an error, the peak against what was
+  reserved, what a runner reserves, a back-off's length); the times of each kind's events of the
+  last day give the counts of the last hour and day. They live in memory: a broker started anew
+  starts with none, as its counters do.
 - Logs: `log/slog`, text or JSON (`log.format`), one line per decision.
 
 ## Security

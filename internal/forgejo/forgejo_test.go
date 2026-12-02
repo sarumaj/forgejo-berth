@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -173,7 +174,8 @@ func tasks(ids []int64, status map[int64]string) func(http.ResponseWriter, *http
 			if s == "" {
 				s = "success"
 			}
-			list = append(list, map[string]any{"id": ids[i], "status": s, "name": "test"})
+			list = append(list, map[string]any{"id": ids[i], "status": s, "name": "test", "display_title": "fix: it",
+				"run_number": 3, "url": "https://forgejo.example.org/alice/app/actions/runs/3"})
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"workflow_runs": list, "total_count": len(ids)})
 	}
@@ -203,10 +205,14 @@ func TestTaskStatus(t *testing.T) {
 		{1119, "success", true, 1},
 	} {
 		*seen = nil
-		status, found, err := c.TaskStatus(context.Background(), "alice/app", tc.task)
-		if err != nil || status != tc.status || found != tc.found || len(*seen) != tc.pages {
-			t.Errorf("task %d: %q %v %v after %d pages, want %q %v after %d", tc.task, status, found, err,
+		task, found, err := c.TaskStatus(context.Background(), "alice/app", tc.task)
+		if err != nil || task.Status != tc.status || found != tc.found || len(*seen) != tc.pages {
+			t.Errorf("task %d: %q %v %v after %d pages, want %q %v after %d", tc.task, task.Status, found, err,
 				len(*seen), tc.status, tc.found, tc.pages)
+		}
+		if found && (task.Name != "test" || task.Title != "fix: it" || task.RunNumber != 3 ||
+			task.URL != "https://forgejo.example.org/alice/app/actions/runs/3") {
+			t.Errorf("task %d: %+v", tc.task, task)
 		}
 	}
 	if !strings.HasSuffix((*seen)[0], "?page=1&limit=50 token admin") {
@@ -216,8 +222,8 @@ func TestTaskStatus(t *testing.T) {
 
 func TestTaskStatusOfAGoneRepositoryOrAMalformedOne(t *testing.T) {
 	c, _ := api(t, nil)
-	if status, found, err := c.TaskStatus(context.Background(), "alice/gone", 5); err != nil || found || status != "" {
-		t.Fatalf("a repository Forgejo does not know: %q %v %v", status, found, err)
+	if task, found, err := c.TaskStatus(context.Background(), "alice/gone", 5); err != nil || found || task != (broker.Task{}) {
+		t.Fatalf("a repository Forgejo does not know: %+v %v %v", task, found, err)
 	}
 	for _, repo := range []string{"", "alice", "alice/app/x", "/app"} {
 		if _, _, err := c.TaskStatus(context.Background(), repo, 5); err == nil {
@@ -234,5 +240,38 @@ func TestTaskStatusFailsOnAServerError(t *testing.T) {
 	})
 	if _, _, err := c.TaskStatus(context.Background(), "alice/app", 5); err == nil {
 		t.Fatal("no error on HTTP 502")
+	}
+}
+
+func TestJobLinks(t *testing.T) {
+	c, seen := api(t, map[string]func(http.ResponseWriter, *http.Request){
+		"GET /api/v1/repos/alice/app/actions/runs/70/jobs": reply([]map[string]any{
+			{"id": 7, "html_url": "https://forgejo.example.org/alice/app/actions/runs/3/jobs/0/attempt/2"},
+			{"id": 8, "html_url": "https://forgejo.example.org/alice/app/actions/runs/3/jobs/1"},
+			{"id": 9, "html_url": "javascript:alert(1)"},
+			{"id": 10},
+		}),
+	})
+	links, err := c.JobLinks(context.Background(), "alice/app", 70)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[int64]string{
+		7: "https://forgejo.example.org/alice/app/actions/runs/3/jobs/0",
+		8: "https://forgejo.example.org/alice/app/actions/runs/3/jobs/1",
+	}
+	if !reflect.DeepEqual(links, want) {
+		t.Fatalf("links %v, want %v", links, want)
+	}
+	if !strings.HasPrefix((*seen)[0], "GET /api/v1/repos/alice/app/actions/runs/70/jobs?page=1") {
+		t.Fatalf("requests %v", *seen)
+	}
+	for _, repo := range []string{"", "alice", "alice/app/x"} {
+		if _, err := c.JobLinks(context.Background(), repo, 70); err == nil {
+			t.Errorf("%q: no error", repo)
+		}
+	}
+	if _, err := c.JobLinks(context.Background(), "alice/gone", 70); err == nil {
+		t.Error("a run Forgejo does not know: no error")
 	}
 }

@@ -428,7 +428,8 @@ default `state_dir` is under `/run`: a pause there does not survive the host's r
 - `GET /metrics`: `forgejo_berth_last_tick_seconds`, `forgejo_berth_waiting_jobs{kind}`,
   `forgejo_berth_host_reachable{host}`, `forgejo_berth_reserved_mib{host}`,
   `forgejo_berth_events_total{event}` (`assigned`, `learned`, `unlearned`, `unused`, `failed`,
-  `underestimated`, `released`, `would_assign`, `backed_off`), `forgejo_berth_estimates{source}`,
+  `underestimated`, `released`, `would_assign`, `backed_off`, `abandoned`),
+  `forgejo_berth_estimates{source}`,
   `forgejo_berth_jobs_learned`, `forgejo_berth_backed_off_jobs`, `forgejo_berth_shadow`. Each
   slot's reset cycle has `forgejo_berth_cycle_state{container,state}`,
   `forgejo_berth_cycle_jobs_total{container}`,
@@ -437,21 +438,33 @@ default `state_dir` is under `/run`: a pause there does not survive the host's r
   (`textfile_dir`); with the `docker` and `incus` providers they are part of the broker's
   metrics (and `metrics_file`), with a `host` label.
 - `GET /`: the status page, rendered from the state of the last look, in tabs: the hosts (memory and
-  cores reserved of their budget, each slot's state and the repository it runs), each waiting job
-  with its estimate, what its runner reserves and what the last look decided for it (a runner
-  starting, a runner on its way, waiting, holding a host, backed off, no runner), with the reason
-  each host does not fit it, the runners out, and the last 100 runs learned with their peak against
-  what was reserved; above them, when the next look comes; below them, the events since the start as
-  cards (each event's name, coloured by its kind, what it counts and its count; the ones still at
-  none dimmed). Each table has a search (every word, in any column), headers that sort it
-  (ascending, descending, then the broker's order again) and pages of 10, 25, 50 or 100 rows or all
-  of them, a choice the browser remembers per table. The tabs are CSS alone; a small inline script
-  runs the tables, counts the times each second and reads the panel again after each look, keeping
-  the tab, the tables' search, order and page, and the details open. Without JavaScript the tables
-  show every row and the page reloads itself each interval.
+  cores reserved of their budget, each slot's state, the repository it runs, linked to its runner,
+  and with the `docker` and `incus` providers its reset cycle: jobs run, the last reset's time and
+  the failures in a row), each waiting job with its estimate (and how many estimates came from the
+  job, its family, its repository or nothing), what its runner reserves and what the last look
+  decided for it (a runner starting, a runner on its way, waiting, holding a host, backed off, no
+  runner), with the reason each host does not fit it and its back-off (runners unused in a row,
+  when it is tried again), the runners out (what each slot does, and the job its runner runs with
+  its run's title and number and for how long, or the jobs it may take), and the last 100 runs
+  learned with how they ended and their peak against what was reserved (a filter shows those over
+  it alone). Jobs link to their pages in Forgejo. Above them: when the next look comes, the
+  version and since when the broker runs; below them, the events since the start as cards (each
+  event's name, coloured by its kind, what it counts, its count, and those of the last hour and
+  day; the ones still at none dimmed). A card opens a dialog with the last events of its kind:
+  when, where, what happened, the job and the details (an error, the figures). Each table has a
+  search (every word, in any column), headers that sort it (ascending, descending, then the
+  broker's order again) and pages of 10, 25, 50 or 100 rows or all of them, a choice the browser
+  remembers per table. The address's hash names a tab (`#hosts`, `#jobs`, `#runners`,
+  `#learned`), a runner (`#runner-<assignment>`) or an event's dialog (`#event-<name>`), for
+  links. The tabs are CSS alone; a small inline script runs the tables and the dialogs, follows
+  the hash, counts the times each second and reads the panel again after each look (not while a
+  dialog is open), keeping the tab, the tables' search, filter, order and page, and the details
+  open. Without JavaScript the tables show every row, the cards open nothing and the page
+  reloads itself each interval.
 - `GET /panel`: the page's body alone, for another page to embed (for example Forgejo's own,
   through its custom templates). Its colours are CSS custom properties the embedding page may set
-  to its theme's: `--berth-fg`, `--berth-muted`, `--berth-border`, `--berth-surface`,
+  to its theme's: `--berth-bg` (the dialogs' background), `--berth-fg`, `--berth-muted`,
+  `--berth-border`, `--berth-surface`,
   `--berth-accent`, `--berth-on-accent` (text on the accent), `--berth-ok`, `--berth-warn`,
   `--berth-bad`, `--berth-radius`, and its size `--berth-font-size` (default `1rem`). Unset, each
   colour falls back to one that reads on a light and a dark page. Its script keeps it current:
@@ -460,9 +473,10 @@ default `state_dir` is under `/run`: a pause there does not survive the host's r
   not run, runs the panel's `<script>` after inserting it (a new `script` element with its
   text).
 - `GET /state`: the hosts' reachability, reservations, budgets and slots, the assignments (no
-  tokens) with the first jobs each may take, the waiting jobs with the last look's decisions
-  (`jobs`), the runs learned last (`recent`), the counters and the estimates' sources, the jobs'
-  back-offs (`backoffs`), the cycles the broker runs (`cycles`), and `next_tick`.
+  tokens) with the first jobs each may take and the job each runs, the waiting jobs with the last
+  look's decisions (`jobs`), the runs learned last (`recent`), the counters, those of the last
+  hour and day and the last 200 events (`events`), the estimates' sources, the jobs' back-offs
+  (`backoffs`), the cycles the broker runs (`cycles`), `next_tick`, `started` and `version`.
 - `GET /healthz`: 200 while the last look is recent.
 - Logs: structured (`log/slog`), one line per decision.
 

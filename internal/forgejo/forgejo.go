@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -360,39 +361,74 @@ func (c *Client) TaskJob(ctx context.Context, task int64, candidates []broker.Jo
 }
 
 // TaskStatus tells how a task of the repository (owner/name) stands in Forgejo: its status
-// (running, success, failure, cancelled, ...) and whether it is there at all. The repository's
-// tasks come newest first: the pages are read until the task, or one older than it, shows. A
-// task missing so is gone (its run deleted); so is the repository, when Forgejo does not know it.
-func (c *Client) TaskStatus(ctx context.Context, repo string, task int64) (string, bool, error) {
+// (running, success, failure, cancelled, ...), its job's name, its run's title, number and
+// page, and whether it is there at all. The repository's tasks come newest first: the pages
+// are read until the task, or one older than it, shows. A task missing so is gone (its run
+// deleted); so is the repository, when Forgejo does not know it.
+func (c *Client) TaskStatus(ctx context.Context, repo string, task int64) (broker.Task, bool, error) {
 	owner, name, ok := strings.Cut(repo, "/")
 	if !ok || owner == "" || name == "" || strings.Contains(name, "/") || task <= 0 {
-		return "", false, fmt.Errorf("task %d of %q: not a repository's task", task, repo)
+		return broker.Task{}, false, fmt.Errorf("task %d of %q: not a repository's task", task, repo)
 	}
 	path := fmt.Sprintf("/repos/%s/%s/actions/tasks", url.PathEscape(owner), url.PathEscape(name))
 	for p := 1; p <= pages; p++ {
 		data, err := c.call(ctx, http.MethodGet, fmt.Sprintf("%s?page=%d&limit=%d", path, p, page), c.admin, nil)
 		var h *HTTPError
 		if errors.As(err, &h) && h.Status == http.StatusNotFound {
-			return "", false, nil
+			return broker.Task{}, false, nil
 		}
 		if err != nil {
-			return "", false, err
+			return broker.Task{}, false, err
 		}
 		list := records(data, "workflow_runs")
 		oldest := int64(0)
 		for _, r := range list {
 			id := number(r["id"])
 			if id == task {
-				return text(r["status"]), true, nil
+				return broker.Task{Status: text(r["status"]), Name: text(r["name"]),
+					Title: text(r["display_title"]), RunNumber: number(r["run_number"]), URL: web(r["url"])}, true, nil
 			}
 			if oldest == 0 || id < oldest {
 				oldest = id
 			}
 		}
 		if len(list) < page || (oldest != 0 && oldest < task) {
-			return "", false, nil
+			return broker.Task{}, false, nil
 		}
 	}
 	// Further back than the pages read: not known to be gone.
-	return "", true, nil
+	return broker.Task{}, true, nil
+}
+
+// JobLinks returns the pages of a run's jobs, by job id: each its latest attempt's (the
+// address without the attempt, which Forgejo sends on to the latest one).
+func (c *Client) JobLinks(ctx context.Context, repo string, run int64) (map[int64]string, error) {
+	owner, name, ok := strings.Cut(repo, "/")
+	if !ok || owner == "" || name == "" || strings.Contains(name, "/") || run <= 0 {
+		return nil, fmt.Errorf("run %d of %q: not a repository's run", run, repo)
+	}
+	path := fmt.Sprintf("/repos/%s/%s/actions/runs/%d/jobs", url.PathEscape(owner), url.PathEscape(name), run)
+	entries, err := c.pagesOf(ctx, path, c.admin, "jobs")
+	if err != nil {
+		return nil, err
+	}
+	links := map[int64]string{}
+	for _, e := range entries {
+		if id, link := number(e["id"]), web(e["html_url"]); id != 0 && link != "" {
+			links[id] = attempt.ReplaceAllString(link, "")
+		}
+	}
+	return links, nil
+}
+
+// attempt is the attempt at the end of a job's page.
+var attempt = regexp.MustCompile(`/attempt/\d+$`)
+
+// web reads a page's address of an answer: an http(s) URL, else "" (never a script's).
+func web(v any) string {
+	s := text(v)
+	if u, err := url.Parse(s); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+		return ""
+	}
+	return s
 }
