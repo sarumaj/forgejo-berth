@@ -45,7 +45,7 @@ var learnedEnds = []string{"success", "failure"}
 
 // Events are the counters the broker keeps.
 var Events = []string{"assigned", "learned", "unlearned", "unused", "failed", "underestimated",
-	"released", "would_assign", "backed_off", "abandoned"}
+	"released", "would_assign", "backed_off", "abandoned", "run_now", "made_room", "rerun"}
 
 // Runner is a runner of one of the broker's scopes.
 type Runner struct {
@@ -151,6 +151,15 @@ type Broker struct {
 	// by assignment.
 	tasks        map[string]Task
 	runningSince map[string]float64
+	// ctl guards what the status page's requests change: marks are the jobs to run now, by
+	// job id, waitingNow the waiting jobs of the last look (those that may be marked),
+	// cancelled the marks taken back since. stopped are the runners stopped to make room, by
+	// assignment (the loop's alone).
+	ctl        sync.Mutex
+	marks      map[int64]Mark
+	waitingNow map[int64]Job
+	cancelled  []cancelled
+	stopped    map[string]*Stopped
 }
 
 // jobEstimate is a waiting job's learned peak (0: none) and where it came from.
@@ -197,6 +206,9 @@ func New(cfg *config.Config, o Options) (*Broker, error) {
 		linkTried:    map[int64]float64{},
 		tasks:        map[string]Task{},
 		runningSince: map[string]float64{},
+		marks:        map[int64]Mark{},
+		waitingNow:   map[int64]Job{},
+		stopped:      map[string]*Stopped{},
 	}
 	if b.log == nil {
 		b.log = slog.Default()
@@ -215,6 +227,9 @@ func New(cfg *config.Config, o Options) (*Broker, error) {
 	b.assigned = held
 	if err := b.loadBackoffs(); err != nil {
 		return nil, fmt.Errorf("the kept back-offs: %w", err)
+	}
+	if err := b.loadRequests(); err != nil {
+		return nil, fmt.Errorf("the kept requests: %w", err)
 	}
 	return b, nil
 }
@@ -323,6 +338,8 @@ func (b *Broker) Tick(ctx context.Context) error {
 		}
 	}
 	b.firstSeen = firstSeen
+	marks := b.takeMarks(jobs, now)
+	b.watchStopped(ctx, seen, now)
 	b.linkJobs(ctx, jobs, now)
 	b.updateBackoffs(jobs, now)
 	b.releaseOrphans(ctx, seen, jobs, now)
@@ -349,8 +366,14 @@ func (b *Broker) Tick(ctx context.Context) error {
 	// A backed-off job is not scheduled: it gets no runner, no runner on its way claims it,
 	// no new runner reserves for it, and it holds no host. It stays a candidate of the
 	// runners that cover it, so that the job they run is found if Forgejo hands it out.
+	// A job to run now is never held back.
 	var active, held []Job
 	for _, j := range jobs {
+		if m, ok := marks[j.ID]; ok {
+			j.Urgent, j.MakeRoom = true, m.MakeRoom
+			active = append(active, j)
+			continue
+		}
 		if b.backedOff(j.ID, now) {
 			held = append(held, j)
 		} else {
@@ -375,6 +398,9 @@ func (b *Broker) Tick(ctx context.Context) error {
 			Reason: fmt.Sprintf("its runners went unused; held back for %.0f s more", max(until-now, 0))})
 	}
 	b.decisions = decisions
+	for _, d := range decisions {
+		b.makeRoom(ctx, d, answered, now)
+	}
 	for _, p := range placements {
 		for _, j := range held {
 			if Covers(Offer{Scope: p.Scope, Labels: p.Labels}, j) {

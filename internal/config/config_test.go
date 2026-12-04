@@ -82,6 +82,8 @@ func TestWhatIsRefused(t *testing.T) {
 		{"a back-off key unknown", "backoff: {unused: 3}", "unused"},
 		{"negative unused runs", "backoff: {unused_runs: -1}", "backoff"},
 		{"a cap below the base", "backoff: {base_minutes: 30, max_minutes: 10}", "max_minutes"},
+		{"control users without a header", "control: {users: [alice]}", "user_header"},
+		{"a control header that is no header's name", "control: {user_header: 'Remote User'}", "user_header"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			text := minimal
@@ -322,5 +324,16 @@ func TestCacheVolumesOfEachSlot(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: error %v, want one about %s", tc.volume, err, tc.want)
 		}
+	}
+}
+
+func TestControl(t *testing.T) {
+	c, err := Parse([]byte(minimal))
+	if err != nil || c.Control.Enabled() {
+		t.Fatalf("control without settings: %+v, %v; want off", c.Control, err)
+	}
+	c, err = Parse([]byte(minimal + "control: {token_file: control.token, user_header: Remote-User, users: [alice]}\n"))
+	if err != nil || !c.Control.Enabled() || c.Control.UserHeader != "Remote-User" {
+		t.Fatalf("control: %+v, %v", c.Control, err)
 	}
 }

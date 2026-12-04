@@ -656,6 +656,43 @@ A job that does not fit lets younger, smaller jobs go ahead until it has waited
 `starve_minutes` (10). Then it holds the fitting host with the most memory free: nothing new
 starts there until the job fits.
 
+### Running a job now
+
+Someone may ask for a waiting job to run now: the status page's *Run now* or *Make room*, or
+`forgejo-berth run-now [--make-room] JOB`. The broker keeps the **mark** (in the history's
+`requests`, so a restart keeps it) until the job waits no more (its runner took it, or it went),
+or it is taken back (*Take back*, `run-now --cancel`). A marked job is **urgent**:
+
+- **berth's order:** the urgent jobs come first (each group oldest first); a backed-off urgent
+  job is not held back. Forgejo's order does not change: the claims and the reservations
+  follow it, as Forgejo hands runners jobs by it and knows nothing of the marks.
+- **Its runner:** of its **repository** (`POST /repos/{owner}/{repo}/actions/runners`), with the
+  labels its offer has and the offer's class (`repo:<owner>/<name>` shared,
+  `trusted-repo:<owner>/<name>` trusted). Forgejo hands such a runner only that repository's
+  jobs: no older job of another repository takes it. An older job of the same repository and
+  labels still may (Forgejo's order), and the runner reserves for it as for any older job it
+  covers; *Prioritize run* in Forgejo puts the run ahead there.
+- **Holding:** when no host fits it, it holds one at once, as a starved job does after
+  `starve_minutes`, but only one of the hosts that reported slots at this look: nothing new
+  starts there until it fits.
+- **Making room** (`make_room`): on the host it holds, the running jobs are stopped, the
+  youngest first, until it would fit (memory, cores, `max_jobs`, a host alone); all of them when
+  even that is not enough. Runners on their way are not stopped (they hold the rest until they
+  run, and are stopped at a later look), nor another urgent job's. A stop is the slot paused
+  with `stop` ([Cutting a job short](#cutting-a-job-short)): its job ends as a failure. The
+  broker keeps each stopped runner (`requests`): once the slot holds paused after its reset it
+  is resumed (after an hour regardless), and the job it ran is found among the runner's
+  candidates and run again (`POST /repos/{owner}/{repo}/actions/jobs/{id}/rerun`, tried at each
+  look while Forgejo refuses, as it does until the run is done, for up to six hours). A job
+  stopped so starts again from its beginning: a running job cannot be held and resumed.
+
+Who may ask is `control`: a token (`Authorization: Bearer`) and/or a header in which a reverse
+proxy that signs people in names the user (`user_header`, `users`). The requests are
+`POST /run-now` and `/run-now/cancel` with `{"job": <id>, "make_room": <bool>}`; one another
+site's page could make is refused (`Sec-Fetch-Site`, `Origin`, a body that is not JSON). A
+shadow broker takes none. The events `run_now`, `made_room` and `rerun` record each, with who
+asked.
+
 ### Decisions
 
 `Explain` is `Schedule` that also says, for each waiting job (oldest first), what it decided
@@ -666,7 +703,7 @@ and why; the broker publishes it in the state (`jobs`). The outcomes:
 | `placed`     | a runner starts for it on the named slot                                             |
 | `claimed`    | a runner on its way, or one started at this look for a younger job, will take it     |
 | `waiting`    | no host fits it now; `starve_in_seconds` until it holds one                          |
-| `holding`    | it has starved and holds the named host                                              |
+| `holding`    | it has starved, or is urgent, and holds the named host                               |
 | `unservable` | no runner may take its labels                                                        |
 | `backed_off` | its runners went unused (decided by the broker, outside `Explain`)                   |
 
@@ -895,20 +932,23 @@ nothing it should delete and deletes its leftovers).
 
 ## Forgejo API used
 
-| Call                                                      | Token        | Purpose             |
-| --------------------------------------------------------- | ------------ | ------------------- |
-| `GET /api/v1/admin/runners/jobs`                          | admin        | waiting jobs        |
-| `GET /api/v1/repositories/{id}`                           | admin        | owner and full name |
-| `POST /api/v1/admin/actions/runners`                      | admin        | global runner       |
-| `POST /api/v1/user/actions/runners`                       | owner        | owner's runner      |
-| `GET`, `DELETE` the same paths (`/{id}`)                  | admin, owner | sweep, delete       |
-| `GET /api/v1/repos/{owner}/{repo}/actions/runs/{id}/jobs` | admin        | task id, conclusion |
+| Call                                                        | Token        | Purpose             |
+| ----------------------------------------------------------- | ------------ | ------------------- |
+| `GET /api/v1/admin/runners/jobs`                            | admin        | waiting jobs        |
+| `GET /api/v1/repositories/{id}`                             | admin        | owner and full name |
+| `POST /api/v1/admin/actions/runners`                        | admin        | global runner       |
+| `POST /api/v1/user/actions/runners`                         | owner        | owner's runner      |
+| `GET`, `DELETE` the same paths (`/{id}`)                    | admin, owner | sweep, delete       |
+| `GET /api/v1/repos/{owner}/{repo}/actions/runs/{id}/jobs`   | admin        | task id, conclusion |
+| `POST /api/v1/repos/{owner}/{repo}/actions/runners`         | admin        | an urgent job's     |
+| `POST /api/v1/repos/{owner}/{repo}/actions/jobs/{id}/rerun` | admin        | a stopped job again |
 
-The registration body is `{"name": …, "ephemeral": true}`; the answer has `id`, `uuid` and
-`token`. An owner's token needs `write:user`; the admin token `write:admin` and
-`read:repository`. Lists are paged (`page`, `limit=50`, at most 40 pages), with or without a
-wrapping object (`jobs`, `runners`). A 404 on delete is success (Forgejo removed the ephemeral
-runner after its job). Tested against Forgejo 17 and forgejo-runner 13.
+The registration body is `{"name": …, "ephemeral": true}`; the answer has `id`, `uuid` and `token`.
+An owner's token needs `write:user`; the admin token `write:admin` and `read:repository`, and
+`write:repository` to run jobs now (a repository's runner, a rerun). Lists are paged (`page`,
+`limit=50`, at most 40 pages), with or without a wrapping object (`jobs`, `runners`). A 404 on
+delete is success (Forgejo removed the ephemeral runner after its job). Tested against Forgejo 17
+and forgejo-runner 13.
 
 ## Testing
 

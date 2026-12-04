@@ -49,7 +49,9 @@ type Client struct {
 	http   *http.Client
 	mu     sync.Mutex
 	repos  map[int64][2]string
-	log    *slog.Logger
+	// repoScopes are the repositories' scopes it registered runners in.
+	repoScopes map[string]bool
+	log        *slog.Logger
 }
 
 // WithLog sets the logger of what the client skips (a job whose repository cannot be read).
@@ -70,7 +72,9 @@ func New(baseURL, adminToken string, owners map[string]string, client *http.Clie
 		owners: owners,
 		http:   client,
 		repos:  map[int64][2]string{},
-		log:    slog.New(slog.DiscardHandler),
+		// The repositories' scopes it registered runners in, for Runners.
+		repoScopes: map[string]bool{},
+		log:        slog.New(slog.DiscardHandler),
 	}
 }
 
@@ -197,6 +201,15 @@ func (c *Client) scope(scope string) (string, string, error) {
 	if scope == broker.GlobalScope {
 		return "/admin/actions/runners", c.admin, nil
 	}
+	// A repository's runner (an urgent job's): registered with the admin token, which may
+	// manage any repository's runners.
+	if repo := broker.ScopeRepo(scope); repo != "" {
+		owner, name, ok := strings.Cut(repo, "/")
+		if !ok || owner == "" || name == "" || strings.Contains(name, "/") {
+			return "", "", fmt.Errorf("the scope %s names no repository", scope)
+		}
+		return fmt.Sprintf("/repos/%s/%s/actions/runners", url.PathEscape(owner), url.PathEscape(name)), c.admin, nil
+	}
 	owner, ok := strings.CutPrefix(scope, "user:")
 	token := c.owners[owner]
 	if !ok || token == "" {
@@ -279,6 +292,11 @@ func (c *Client) Register(ctx context.Context, scope, name string) (broker.Regis
 	if err != nil {
 		return broker.Registered{}, err
 	}
+	if broker.ScopeRepo(scope) != "" {
+		c.mu.Lock()
+		c.repoScopes[scope] = true
+		c.mu.Unlock()
+	}
 	var r struct {
 		ID    int64  `json:"id"`
 		UUID  string `json:"uuid"`
@@ -311,6 +329,14 @@ func (c *Client) Runners(ctx context.Context) ([]broker.Runner, error) {
 	for owner := range c.owners {
 		scopes = append(scopes, "user:"+owner)
 	}
+	// The repositories' scopes it registered runners in since it started: one registered
+	// before a restart is not known any more (an ephemeral runner never used stays listed in
+	// its repository until deleted there).
+	c.mu.Lock()
+	for scope := range c.repoScopes {
+		scopes = append(scopes, scope)
+	}
+	c.mu.Unlock()
 	var found []broker.Runner
 	for _, scope := range scopes {
 		path, token, err := c.scope(scope)
@@ -331,6 +357,18 @@ func (c *Client) Runners(ctx context.Context) ([]broker.Runner, error) {
 		}
 	}
 	return found, nil
+}
+
+// Rerun runs a job of the repository (owner/name) again: a new attempt, from its start.
+// Forgejo refuses while the job's run is not done; the caller tries again later.
+func (c *Client) Rerun(ctx context.Context, repo string, job int64) error {
+	owner, name, ok := strings.Cut(repo, "/")
+	if !ok || owner == "" || name == "" || strings.Contains(name, "/") || job <= 0 {
+		return fmt.Errorf("job %d of %q: not a repository's job", job, repo)
+	}
+	_, err := c.call(ctx, http.MethodPost,
+		fmt.Sprintf("/repos/%s/%s/actions/jobs/%d/rerun", url.PathEscape(owner), url.PathEscape(name), job), c.admin, nil)
+	return err
 }
 
 // TaskJob finds the candidate whose task the runner ran and how it ended, each looked up

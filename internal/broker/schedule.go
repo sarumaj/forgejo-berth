@@ -28,6 +28,11 @@ type Job struct {
 	Repo   string   `json:"repo"`
 	Name   string   `json:"name"`
 	RunsOn []string `json:"runs_on"`
+	// Urgent is a job someone asked to run now: it goes ahead of the others, holds a host at
+	// once when none fits, and gets a runner of its repository alone (see RepoScope).
+	Urgent bool `json:"urgent,omitempty"`
+	// MakeRoom is an urgent job for which running jobs may be stopped (and run again).
+	MakeRoom bool `json:"make_room,omitempty"`
 }
 
 // Family is the job's name without its matrix entry: "server (32)" and "server (36)" are
@@ -77,8 +82,38 @@ type Offer struct {
 	Labels []string
 }
 
-// GlobalScope is the scope of everyone's runners; an owner's is "user:<owner>".
+// GlobalScope is the scope of everyone's runners; an owner's is "user:<owner>", a
+// repository's "repo:<owner>/<name>" (shared labels) or "trusted-repo:<owner>/<name>" (an
+// owner's labels).
 const GlobalScope = "global"
+
+// The prefixes of a repository's scopes, by the class of their labels.
+const (
+	repoPrefix        = "repo:"
+	trustedRepoPrefix = "trusted-repo:"
+)
+
+// RepoScope narrows an offer to the job's repository: Forgejo hands a runner of that scope
+// only the repository's jobs, so an urgent job's runner is not taken by an older job of
+// another repository. The class of its labels stays the offer's.
+func RepoScope(o Offer, job Job) Offer {
+	prefix := repoPrefix
+	if strings.HasPrefix(o.Scope, "user:") {
+		prefix = trustedRepoPrefix
+	}
+	return Offer{Scope: prefix + job.Repo, Labels: o.Labels}
+}
+
+// ScopeRepo is the repository of a repository's scope, "" for another scope.
+func ScopeRepo(scope string) string {
+	if r, ok := strings.CutPrefix(scope, trustedRepoPrefix); ok {
+		return r
+	}
+	if r, ok := strings.CutPrefix(scope, repoPrefix); ok {
+		return r
+	}
+	return ""
+}
 
 // Offered returns the scope and labels of a runner for the job, or false when no runner may
 // take it. A trusted owner's job gets a runner of its owner with the labels it asks for, if
@@ -115,7 +150,14 @@ func Offered(job Job, cfg *config.Config) (Offer, bool) {
 // Whether berth would start a runner for the job (Offered) does not matter: Forgejo does not
 // know.
 func Covers(runner Offer, job Job) bool {
-	if len(job.RunsOn) == 0 || (runner.Scope != GlobalScope && runner.Scope != "user:"+job.Owner) {
+	if len(job.RunsOn) == 0 {
+		return false
+	}
+	if repo := ScopeRepo(runner.Scope); repo != "" {
+		if repo != job.Repo {
+			return false
+		}
+	} else if runner.Scope != GlobalScope && runner.Scope != "user:"+job.Owner {
 		return false
 	}
 	return subset(job.RunsOn, set(runner.Labels))
@@ -179,9 +221,17 @@ func Explain(jobs []Job, slots []provider.Slot, assignments []Assignment, reserv
 		}
 		return waiting[a].ID < waiting[b].ID
 	})
+	// berth's order: the urgent jobs first, each group as they arrived. waiting stays in
+	// Forgejo's order, which the claims and the reservations follow: Forgejo does not know
+	// which jobs are urgent.
+	order := slices.Clone(waiting)
+	sort.SliceStable(order, func(a, b int) bool { return order[a].Urgent && !order[b].Urgent })
 	runners := map[int64]*Offer{}
 	for _, j := range waiting {
 		if o, ok := Offered(j, cfg); ok {
+			if j.Urgent {
+				o = RepoScope(o, j)
+			}
 			runners[j.ID] = &o
 		} else {
 			runners[j.ID] = nil
@@ -216,8 +266,12 @@ func Explain(jobs []Job, slots []provider.Slot, assignments []Assignment, reserv
 	// claimedBy names the runner that claimed a job: an assignment, or a placement's slot.
 	claimedBy := map[int64]string{}
 	states := map[[2]string]string{}
+	// slotted are the hosts with slots this look (those that answered): an urgent job holds
+	// one of them, where its runner can start once it fits.
+	slotted := map[string]bool{}
 	for _, s := range slots {
 		states[[2]string{s.Host, s.Container}] = s.State
+		slotted[s.Host] = true
 	}
 	for _, a := range assignments {
 		if states[[2]string{a.Host, a.Container}] == provider.Running {
@@ -272,7 +326,7 @@ func Explain(jobs []Job, slots []provider.Slot, assignments []Assignment, reserv
 	// Host -> the starving job it is held for.
 	held := map[string]int64{}
 	starve := cfg.StarveMinutes * 60
-	for _, job := range waiting {
+	for _, job := range order {
 		runner := runners[job.ID]
 		d := Decision{Job: job, Waited: waited(job)}
 		if runner == nil {
@@ -372,13 +426,14 @@ func Explain(jobs []Job, slots []provider.Slot, assignments []Assignment, reserv
 				}, cfg, cores != nil)
 			}
 			d.Reason = "no host fits it now; younger jobs may go ahead"
-			if w := waited(job); w < starve {
+			if w := waited(job); w < starve && !job.Urgent {
 				d.StarveIn = starve - w
 			}
-			if waited(job) >= starve {
+			// An urgent job holds a host at once, as a starved one does after starve_minutes.
+			if waited(job) >= starve || job.Urgent {
 				best, bestFree := "", math.MinInt
 				for _, h := range cfg.Hosts {
-					if _, ok := held[h.Name]; ok || !featuresOK(runner.Labels, h) {
+					if _, ok := held[h.Name]; ok || !featuresOK(runner.Labels, h) || (job.Urgent && !slotted[h.Name]) {
 						continue
 					}
 					free := h.MemoryMiB - used[h.Name]
@@ -390,6 +445,15 @@ func Explain(jobs []Job, slots []provider.Slot, assignments []Assignment, reserv
 					held[best] = job.ID
 					d.Outcome, d.Host = Holding, best
 					d.Reason = "it has waited past starve_minutes: " + best + " takes nothing else until it fits"
+					if job.Urgent {
+						d.Reason = "run now: " + best + " takes nothing else until it fits"
+					}
+					if job.MakeRoom {
+						d.Stop = makeRoom(hosts[best], need, exclusive, needCores, assignments, states, cfg, cores != nil)
+						if len(d.Stop) > 0 {
+							d.Reason += fmt.Sprintf("; %d running job(s) there are stopped for it", len(d.Stop))
+						}
+					}
 				}
 			}
 			decisions = append(decisions, d)
@@ -442,10 +506,60 @@ func Explain(jobs []Job, slots []provider.Slot, assignments []Assignment, reserv
 		if (d.Outcome == Waiting || d.Outcome == Holding) && claimed[d.Job.ID] {
 			decisions[i].Outcome = Claimed
 			decisions[i].Reason = "a runner on its way will take it: " + claimedBy[d.Job.ID]
-			decisions[i].Hosts, decisions[i].StarveIn = nil, 0
+			decisions[i].Hosts, decisions[i].StarveIn, decisions[i].Stop = nil, 0, nil
 		}
 	}
 	return placements, decisions
+}
+
+// makeRoom returns the runners to stop on the host so that the job fits there: its running
+// jobs (those of other urgent jobs aside), the youngest first, until the job's memory, cores,
+// max_jobs and a host alone allow it; all of them when even that is not enough (the runners
+// still on their way then go on holding the rest, and their jobs are stopped at a later look).
+func makeRoom(h config.Host, need int, exclusive bool, needCores float64, assignments []Assignment,
+	states map[[2]string]string, cfg *config.Config, withCores bool) []string {
+	var running []Assignment
+	used, busy, usedCores, alone := 0, 0, 0.0, false
+	for _, a := range assignments {
+		if a.Host != h.Name {
+			continue
+		}
+		used += a.ReserveMiB
+		usedCores += a.ReserveCores
+		busy++
+		alone = alone || a.Exclusive
+		if states[[2]string{a.Host, a.Container}] == provider.Running && ScopeRepo(a.Scope) == "" {
+			running = append(running, a)
+		}
+	}
+	// The youngest first: the least work is lost.
+	sort.SliceStable(running, func(x, y int) bool { return running[x].Since > running[y].Since })
+	fits := func() bool {
+		if exclusive || need >= h.MemoryMiB {
+			return busy == 0
+		}
+		if alone || (h.MaxJobs > 0 && busy >= h.MaxJobs) {
+			return false
+		}
+		if withCores && busy > 0 && usedCores+needCores > h.CPUCores*cfg.CPU.Overcommit {
+			return false
+		}
+		return need <= h.MemoryMiB-used
+	}
+	var stop []string
+	for _, a := range running {
+		if fits() {
+			break
+		}
+		stop = append(stop, a.ID)
+		used -= a.ReserveMiB
+		usedCores -= a.ReserveCores
+		busy--
+		if a.Exclusive {
+			alone = false
+		}
+	}
+	return stop
 }
 
 // The outcomes of a decision.
@@ -485,6 +599,9 @@ type Decision struct {
 	Hosts map[string]string
 	// StarveIn is the time until it starves and holds a host (Waiting; seconds).
 	StarveIn float64
+	// Stop are the assignments whose running jobs are to be stopped so that it fits on the
+	// host it holds (an urgent job that may make room).
+	Stop []string
 }
 
 // hostLoad is what a host has at a point of Explain's pass.
@@ -522,9 +639,10 @@ func whyNot(h config.Host, id int64, need int, exclusive bool, needCores float64
 	}
 }
 
-// Class is the slot class of a scope: an owner's runners are trusted, global ones shared.
+// Class is the slot class of a scope: an owner's runners (and those of a repository with an
+// owner's labels) are trusted, global ones (and a repository's with shared labels) shared.
 func Class(scope string) string {
-	if strings.HasPrefix(scope, "user:") {
+	if strings.HasPrefix(scope, "user:") || strings.HasPrefix(scope, trustedRepoPrefix) {
 		return "trusted"
 	}
 	return "shared"

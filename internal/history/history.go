@@ -25,6 +25,7 @@ CREATE INDEX IF NOT EXISTS runs_job ON runs (repo, name, at);
 CREATE INDEX IF NOT EXISTS runs_family ON runs (repo, family, at);
 CREATE TABLE IF NOT EXISTS assignments (id TEXT PRIMARY KEY, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS backoffs (job INTEGER PRIMARY KEY, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS requests (key TEXT PRIMARY KEY, data TEXT NOT NULL);
 `
 
 // cpuColumns are added to a database made before forgejo-berth recorded CPU use; a run
@@ -362,6 +363,43 @@ func (h *History) Backoffs() (map[int64][]byte, error) {
 			return nil, err
 		}
 		found[job] = []byte(data)
+	}
+	return found, rows.Err()
+}
+
+// KeepRequest keeps a request someone made of the broker (a job to run now, a runner stopped
+// for one) by its key until it is forgotten.
+func (h *History) KeepRequest(key string, data []byte) error {
+	if h.readOnly {
+		return ErrReadOnly
+	}
+	_, err := h.db.Exec("INSERT OR REPLACE INTO requests VALUES (?, ?)", key, string(data))
+	return err
+}
+
+// ForgetRequest forgets a request.
+func (h *History) ForgetRequest(key string) error {
+	if h.readOnly {
+		return ErrReadOnly
+	}
+	_, err := h.db.Exec("DELETE FROM requests WHERE key = ?", key)
+	return err
+}
+
+// Requests returns the data of every request kept, by key.
+func (h *History) Requests() (map[string][]byte, error) {
+	rows, err := h.db.Query("SELECT key, data FROM requests")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	found := map[string][]byte{}
+	for rows.Next() {
+		var key, data string
+		if err := rows.Scan(&key, &data); err != nil {
+			return nil, err
+		}
+		found[key] = []byte(data)
 	}
 	return found, rows.Err()
 }

@@ -2,7 +2,7 @@
 {{- /* The status as a fragment: the page's body, and what a host page embeds (GET /panel).
 Its colours are the --berth-* custom properties, which the host page may set to its theme's;
 each falls back to one that suits a light or a dark page alike. */ -}}
-<div class="berth" data-next-tick="{{.State.NextTick}}" data-interval="{{.State.IntervalSeconds}}">
+<div class="berth" data-next-tick="{{.State.NextTick}}" data-interval="{{.State.IntervalSeconds}}"{{if .Control.Enabled}} data-control="{{if .Control.User}}user{{else if .Control.Token}}token{{end}}"{{end}}>
 <style>
 .berth{--b-fg:var(--berth-fg,inherit);--b-muted:var(--berth-muted,color-mix(in srgb,currentColor 60%,transparent));
 --b-border:var(--berth-border,color-mix(in srgb,currentColor 18%,transparent));
@@ -33,6 +33,12 @@ font-size:.85em;white-space:nowrap;color:var(--b-fg)}
 .berth th{font-weight:600;color:var(--b-muted);white-space:nowrap}
 .berth th.berth-num,.berth td.berth-num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .berth details summary{cursor:pointer}
+.berth .berth-act{font:inherit;font-size:.85em;margin:.25rem .25rem 0 0;padding:.1rem .6rem;border:1px solid var(--b-accent);
+border-radius:var(--b-radius);background:transparent;color:var(--b-accent);cursor:pointer}
+.berth .berth-act:hover{background:var(--b-accent);color:var(--berth-on-accent,#fff)}
+.berth .berth-act.berth-act-room{border-color:var(--b-warn);color:var(--b-warn)}
+.berth .berth-act.berth-act-room:hover{background:var(--b-warn);color:#fff}
+.berth .berth-act:disabled{opacity:.5;cursor:default}
 .berth details ul{margin:.25rem 0 0;padding-left:1.25rem}
 .berth .berth-empty{color:var(--b-muted);margin:0}
 .berth .berth-box{position:relative}
@@ -180,12 +186,14 @@ border:1px solid var(--b-border);border-radius:var(--b-radius);padding:.125rem .
         <td class="berth-num" data-sort="{{.EstimateMiB}}">{{if .EstimateMiB}}{{mib .EstimateMiB}}<br><span class="berth-muted">from {{.EstimateSource}}</span>{{else}}<span class="berth-muted">unknown</span>{{end}}</td>
         <td class="berth-num" data-sort="{{if .Exclusive}}Infinity{{else}}{{.ReserveMiB}}{{end}}">{{if .Exclusive}}a host alone{{else if .ReserveMiB}}{{mib .ReserveMiB}}{{end}}{{if .Cores}}<br><span class="berth-muted">{{printf "%.1f" .Cores}} cores</span>{{end}}</td>
         <td>
+          {{if .RunNow}}<span class="berth-badge berth-accent" title="asked{{with .RunNowBy}} by {{.}}{{end}}">run now{{if .MakeRoom}}, making room{{end}}</span>{{end}}
           <span class="berth-badge {{outcomeClass .Outcome}}">{{outcomeName .Outcome}}</span>
           {{.Reason}}{{if .StarveIn}} <span class="berth-muted">Holds a host <span data-until="{{since $.Now (neg .StarveIn)}}">in {{duration .StarveIn}}</span>.</span>{{end}}
           {{with index $.Backoffs .ID}}{{if .Unused}}<div class="berth-muted">{{.Unused}} of its runners in a row went unused{{if .BackedOff}}; tried again <span data-until="{{.Until}}">{{until .Until $.Now}}</span>{{end}}.</div>{{end}}{{end}}
           {{if .Hosts}}<details data-job="{{.ID}}"><summary class="berth-muted">Why not each host</summary><ul>
             {{range $host, $why := .Hosts}}<li><strong>{{$host}}</strong>: {{$why}}</li>{{end}}
           </ul></details>{{end}}
+          {{if $.Control.Enabled}}<div>{{if .RunNow}}<button type="button" class="berth-act" data-berth-cancel="{{.ID}}">Take back</button>{{else if ne .Outcome "placed"}}<button type="button" class="berth-act" data-berth-run="{{.ID}}" title="Ahead of the other jobs; it holds a host until it fits">Run now</button><button type="button" class="berth-act berth-act-room" data-berth-run="{{.ID}}" data-make-room title="Run now, and stop running jobs if no host fits it: they run again from their start">Make room</button>{{end}}</div>{{end}}
         </td>
       </tr>
     {{end}}
@@ -193,6 +201,10 @@ border:1px solid var(--b-border);border-radius:var(--b-radius);padding:.125rem .
   </table></div>
   </div>
   {{else}}<p class="berth-empty">No job waits.</p>{{end}}
+  {{if .State.Stopped}}<p class="berth-note">Stopped to make room:</p><ul>
+    {{range .State.Stopped}}<li>{{.Host}}/{{.Container}}: {{with .Job}}{{repoLink $.State.ForgejoURL .Repo}} · {{jobLink .Name .URL}}{{else}}task {{.Task}} of {{.TaskRepo}}{{end}}, for {{jobLink .For.Name .For.URL}} <span class="berth-muted"><span data-ago="{{.Since}}"></span>; {{if .Rerun}}runs again{{else}}to run again{{end}}, {{if .Resumed}}its slot resumed{{else}}its slot to be resumed{{end}}</span></li>{{end}}
+  </ul>{{end}}
+  <p class="berth-note berth-muted" data-berth-control-status></p>
 </section>
 
 <section class="berth-pane berth-pane-runners">
@@ -451,6 +463,54 @@ border:1px solid var(--b-border);border-radius:var(--b-radius);padding:.125rem .
       render();
     });
     render();
+  }
+  // Run now: the buttons of the waiting jobs ask the broker (POST run-now, run-now/cancel
+  // beside the panel's address, or at the container's data-berth-control), with the token the
+  // page was given (kept for the browser's session) where the broker wants one; then the
+  // panel is read again.
+  // Each panel read replaces the last one's handler: it reads the panel it came with.
+  if (root.berthControl) root.removeEventListener("click", root.berthControl);
+  root.berthControl = null;
+  if (berth.dataset.control !== undefined) {
+    root.berthControl = async (event) => {
+      const button = event.target.closest("[data-berth-run],[data-berth-cancel]");
+      const panel = button && button.closest(".berth");
+      if (!panel) return;
+      const cancel = button.dataset.berthCancel !== undefined;
+      const job = Number(cancel ? button.dataset.berthCancel : button.dataset.berthRun);
+      const makeRoom = button.dataset.makeRoom !== undefined;
+      if (makeRoom && !confirm("Stop running jobs if no host fits this one? They run again from their start.")) return;
+      const base = root.dataset.berthControl || "run-now";
+      const say = (text) => {
+        const e = panel.querySelector("[data-berth-control-status]");
+        if (e) e.textContent = text;
+      };
+      const send = (token) => fetch(cancel ? `${base}/cancel` : base, {
+        method: "POST", credentials: "same-origin", cache: "no-store",
+        headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        body: JSON.stringify({ job, make_room: makeRoom }),
+      });
+      let token = "";
+      try { token = sessionStorage.getItem("berth-token") || ""; } catch { /* no storage */ }
+      button.disabled = true;
+      try {
+        let response = await send(token);
+        if (response.status === 401 && panel.dataset.control === "token") {
+          token = prompt("The broker's control token") || "";
+          if (token) {
+            response = await send(token);
+            if (response.ok) try { sessionStorage.setItem("berth-token", token); } catch { /* no storage */ }
+          }
+        }
+        if (!response.ok) throw new Error((await response.text()).trim() || `${response.status}`);
+        say(cancel ? `Job ${job} no longer runs now.` : `Job ${job} runs now${makeRoom ? ", making room" : ""}: the broker's next look takes it.`);
+        read();
+      } catch (error) {
+        button.disabled = false;
+        say(`Not done: ${error.message}`);
+      }
+    };
+    root.addEventListener("click", root.berthControl);
   }
   const status = (text) => {
     const e = berth.querySelector("[data-berth-status]");
