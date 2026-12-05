@@ -6,6 +6,12 @@ Unreleased section.
 
 ## Unreleased
 
+## 0.10.0 - 2026-12-05
+
+### Added
+
+- run a waiting job now, and make room for it if asked
+
 ## 0.9.0 - 2026-12-02
 
 ### Added
