@@ -423,6 +423,44 @@ which can be run on the host as well (`forgejo-berth slot -- "pause ci-a"`). An 
 default `state_dir` is under `/run`: a pause there does not survive the host's reboot unless
 `state_dir` is on disk.
 
+## Running a job now
+
+A waiting job can be put ahead of the others: on the status page (*Run now*), or with
+
+```sh
+forgejo-berth run-now --config /etc/forgejo-berth/config.yml 1234               # ahead of the others
+forgejo-berth run-now --config /etc/forgejo-berth/config.yml --make-room 1234   # and make room
+forgejo-berth run-now --config /etc/forgejo-berth/config.yml --cancel 1234      # take it back
+```
+
+(1234 is the job's id, as the status page's *Waiting jobs* and `/state` show it.) The job goes
+first in berth's order and gets a runner of its own repository, so that no older job of another
+repository takes it; when no host fits it, it holds one at once and nothing new starts there
+until it fits. With *Make room* (`--make-room`), running jobs on that host are stopped, the
+youngest first, until it fits: they end as failures, and the broker runs them again in Forgejo
+once their slots are reset; they start from their beginning, as a running job cannot be paused.
+
+An older job of the same repository and labels can still take the runner (Forgejo hands out
+jobs oldest first); Forgejo's *Prioritize run* on the run puts it ahead there. Forgejo's
+prioritization itself is not visible to berth: it is not in Forgejo's API.
+
+Who may ask is set in `control`:
+
+```yaml
+control:
+  # The command's token, and the page's once entered there (Authorization: Bearer).
+  token_file: control.token
+  # Or a reverse proxy that signs people in names the user in a header; users who may
+  # (empty: anyone it names). The proxy must set the header itself.
+  user_header: Remote-User
+  users: [alice]
+```
+
+Without `control` the page shows no buttons and the broker takes no request. The admin token
+needs `write:repository` for it (a repository's runner, a rerun). A page that embeds the panel
+(GET /panel) passes its requests on to the broker at its container's `data-berth-control`
+address (default `run-now` beside the panel), with its own sign-in.
+
 ## Observability
 
 - `GET /metrics`: `forgejo_berth_last_tick_seconds`, `forgejo_berth_waiting_jobs{kind}`,
@@ -504,7 +542,10 @@ log's `backed off` line names it: a run stuck in Forgejo, or runners that cannot
 - SSH: strict host key checking, batch mode, the configured key only; the host forces one
   command that parses its arguments strictly.
 - Trusted owners' runners are registered at their own user scope: they can only take their
-  owner's jobs.
+  owner's jobs. An urgent job's runner is its repository's.
+- The requests for a job to run now (`control`) take a token, or a user named by a proxy that
+  signs people in (which must set the header itself); a request another site's page could make
+  is refused. Without `control` there are none.
 
 ## Shadow mode
 

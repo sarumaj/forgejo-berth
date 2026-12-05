@@ -275,3 +275,51 @@ func TestJobLinks(t *testing.T) {
 		t.Error("a run Forgejo does not know: no error")
 	}
 }
+
+func TestARepositorysRunnerAndARerun(t *testing.T) {
+	c, seen := api(t, map[string]func(http.ResponseWriter, *http.Request){
+		"POST /api/v1/repos/carol/site/actions/runners": reply(map[string]any{"id": 11, "uuid": "u", "token": "secret"}),
+		"GET /api/v1/repos/carol/site/actions/runners":  reply(map[string]any{"runners": []map[string]any{{"id": 11, "name": "berth-x", "repo_id": 5}}}),
+		"GET /api/v1/admin/actions/runners":             reply(map[string]any{"runners": []map[string]any{}}),
+		"GET /api/v1/user/actions/runners":              reply(map[string]any{"runners": []map[string]any{}}),
+		"DELETE /api/v1/repos/carol/site/actions/runners/11": func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNoContent)
+		},
+		"POST /api/v1/repos/carol/site/actions/jobs/42/rerun": func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNoContent)
+		},
+	})
+	ctx := context.Background()
+	if r, err := c.Register(ctx, "repo:carol/site", "berth-x"); err != nil || r.ID != 11 {
+		t.Fatalf("Register = %+v, %v", r, err)
+	}
+	runners, err := c.Runners(ctx)
+	if err != nil || len(runners) != 1 || runners[0].Scope != "repo:carol/site" {
+		t.Fatalf("Runners = %+v, %v; want the repository's runner, in its scope", runners, err)
+	}
+	if err := c.Delete(ctx, "trusted-repo:carol/site", 11); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Rerun(ctx, "carol/site", 42); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"POST /api/v1/repos/carol/site/actions/runners token admin",
+		"DELETE /api/v1/repos/carol/site/actions/runners/11 token admin",
+		"POST /api/v1/repos/carol/site/actions/jobs/42/rerun token admin",
+	} {
+		found := false
+		for _, s := range *seen {
+			found = found || s == want
+		}
+		if !found {
+			t.Fatalf("no %q among %v", want, *seen)
+		}
+	}
+	if _, err := c.Register(ctx, "repo:carol", "x"); err == nil {
+		t.Fatal("a scope naming no repository was registered")
+	}
+	if err := c.Rerun(ctx, "carol", 42); err == nil {
+		t.Fatal("a rerun without a repository was sent")
+	}
+}

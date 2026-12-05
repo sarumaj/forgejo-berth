@@ -53,15 +53,23 @@ var pages = template.Must(template.New("").Funcs(template.FuncMap{
 }).ParseFS(templates, "*.html"))
 
 // Handler serves / (the status page), /panel (the page's body alone, for another page to
-// embed), /metrics (Prometheus' text format), /state (JSON) and /healthz.
-func Handler(src Source) http.Handler {
+// embed), /metrics (Prometheus' text format), /state (JSON) and /healthz. It takes no
+// requests (see HandlerWith).
+func Handler(src Source) http.Handler { return HandlerWith(src, nil) }
+
+// HandlerWith is Handler, and with ctl the requests for a job to run now: POST /run-now and
+// /run-now/cancel ({"job": <id>, "make_room": <bool>}), for those ctl lets ask; the page and
+// the panel then show Run now for them.
+func HandlerWith(src Source, ctl *Control) http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) {
-		render(w, "page", src)
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		render(w, "page", src, ctl.view(r))
 	})
-	mux.HandleFunc("GET /panel", func(w http.ResponseWriter, _ *http.Request) {
-		render(w, "panel", src)
+	mux.HandleFunc("GET /panel", func(w http.ResponseWriter, r *http.Request) {
+		render(w, "panel", src, ctl.view(r))
 	})
+	mux.HandleFunc("POST /run-now", ctl.handle(false))
+	mux.HandleFunc("POST /run-now/cancel", ctl.handle(true))
 	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 		_, _ = w.Write([]byte(src.Snapshot().Metrics()))
@@ -93,6 +101,8 @@ type view struct {
 	// estimate came from (only the sources some have).
 	Backoffs  map[int64]broker.BackoffState
 	Estimates []estimate
+	// Control is whether the request may ask for a job to run now.
+	Control controlView
 }
 
 // estimate is how many waiting jobs' estimates came from a source, as the page says it.
@@ -170,10 +180,10 @@ func events(s broker.State) []event {
 	return out
 }
 
-func render(w http.ResponseWriter, name string, src Source) {
+func render(w http.ResponseWriter, name string, src Source, ctl controlView) {
 	now := time.Now()
 	s := src.Snapshot()
-	v := view{State: s, Now: now.Unix(), Healthy: src.Healthy(now)}
+	v := view{State: s, Now: now.Unix(), Healthy: src.Healthy(now), Control: ctl}
 	for _, h := range slices.Sorted(maps.Keys(s.Hosts)) {
 		v.Hosts = append(v.Hosts, hostView{h, s.Hosts[h]})
 	}

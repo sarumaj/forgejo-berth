@@ -279,3 +279,45 @@ func TestShadowBesideALiveInstance(t *testing.T) {
 		t.Fatalf("log:\n%s", logs.String())
 	}
 }
+
+// A job to run now with make room: carol's long job runs on ci-1 (5000 of 8000 MiB) when her
+// other repository's job is marked; there is room for one job alone. The running one is
+// stopped, run again, and waits behind the urgent job, which runs on a runner of its
+// repository.
+func TestRunNowMakesRoom(t *testing.T) {
+	w := newWorld(t, 8000, []string{"a", "b"}, "estimate: {unknown_mib: 5000}")
+	w.f.repos[3] = [2]string{"carol", "carol/web"}
+	w.add(job(1, 2, "long", "docker"))
+	w.tick()
+	w.sl.step(w.f, nil)
+	if j := w.f.jobs[0]; j.Status != "running" {
+		t.Fatalf("job 1: %s", j.Status)
+	}
+	w.add(job(2, 3, "deploy", "docker"))
+	w.tick()
+	if err := w.b.RunNow(2, true, "tester"); err != nil {
+		t.Fatal(err)
+	}
+	w.tick() // holds ci-1 for job 2, stops job 1
+	w.sl.step(w.f, nil)
+	if j := w.f.jobs[0]; j.Status != "failure" {
+		t.Fatalf("job 1 after the stop: %s", j.Status)
+	}
+	w.tick() // resumes the slot, runs job 1 again
+	if !slices.Equal(w.f.reruns, []int64{1}) || w.f.jobs[0].Status != "waiting" {
+		t.Fatalf("reruns %v, job 1 %s", w.f.reruns, w.f.jobs[0].Status)
+	}
+	w.tick() // job 2 gets its runner; job 1 waits: ci-1 is held for job 2
+	w.sl.step(w.f, nil)
+	if j := w.f.jobs[1]; j.Status != "running" {
+		t.Fatalf("job 2: %s; logs:\n%s", j.Status, w.logs)
+	}
+	if j := w.f.jobs[0]; j.Status != "waiting" {
+		t.Fatalf("job 1 took the urgent job's place: %s", j.Status)
+	}
+	w.tick()
+	s := w.b.Snapshot()
+	if s.Counts["made_room"] != 1 || s.Counts["rerun"] != 1 || s.Counts["run_now"] != 2 || len(s.Stopped) != 0 {
+		t.Fatalf("counts %v, stopped %+v", s.Counts, s.Stopped)
+	}
+}

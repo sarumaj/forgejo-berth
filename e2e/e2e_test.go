@@ -56,6 +56,8 @@ type forge struct {
 	nextID   int64
 	nextTask int64
 	t        *testing.T
+	// reruns are the jobs run again.
+	reruns []int64
 }
 
 func (f *forge) token(r *http.Request) string {
@@ -78,6 +80,10 @@ func (f *forge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		scope = broker.GlobalScope
 	case strings.HasPrefix(path, "/user/actions/runners") && token == aliceToken:
 		scope = "user:alice"
+	case strings.HasPrefix(path, "/repos/") && strings.Contains(path, "/actions/runners") && token == adminToken:
+		// A repository's runner: its scope is the repository (the class aside).
+		parts := strings.Split(path, "/")
+		scope = "repo:" + parts[2] + "/" + parts[3]
 	}
 	switch {
 	case r.Method == http.MethodGet && path == "/admin/runners/jobs" && token == adminToken:
@@ -126,6 +132,31 @@ func (f *forge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		reply(map[string]any{"runners": list})
+	case r.Method == http.MethodPost && strings.HasPrefix(path, "/repos/") && strings.HasSuffix(path, "/rerun") && token == adminToken:
+		// A job run again: waiting anew, a new attempt (Forgejo refuses while it runs).
+		parts := strings.Split(path, "/")
+		id, _ := strconv.ParseInt(parts[len(parts)-2], 10, 64)
+		for _, j := range f.jobs {
+			if j.ID == id {
+				if j.Status == "running" || j.Status == "waiting" {
+					http.Error(w, "the run is not done", http.StatusBadRequest)
+					return
+				}
+				j.Status, j.Task = "waiting", 0
+				f.reruns = append(f.reruns, id)
+			}
+		}
+		w.WriteHeader(http.StatusNoContent)
+	case r.Method == http.MethodGet && strings.HasPrefix(path, "/repos/") && strings.HasSuffix(path, "/actions/tasks") && token == adminToken:
+		var list []map[string]any
+		if page <= 1 {
+			for _, j := range f.jobs {
+				if j.Task != 0 {
+					list = append(list, map[string]any{"id": j.Task, "status": j.Status, "name": j.Name})
+				}
+			}
+		}
+		reply(map[string]any{"workflow_runs": list})
 	case r.Method == http.MethodGet && strings.HasPrefix(path, "/repos/") && strings.HasSuffix(path, "/jobs") && token == adminToken:
 		parts := strings.Split(path, "/")
 		run, _ := strconv.ParseInt(parts[len(parts)-2], 10, 64)
@@ -163,7 +194,8 @@ func (f *forge) take(runnerUUID string, labels []string) *fakeJob {
 	}
 	for _, j := range f.jobs {
 		owner := f.repos[j.RepoID][0]
-		ofScope := (run.Scope == "user:"+owner) || (run.Scope == broker.GlobalScope && owner != "alice")
+		ofScope := (run.Scope == "user:"+owner) || (run.Scope == broker.GlobalScope && owner != "alice") ||
+			run.Scope == "repo:"+f.repos[j.RepoID][1]
 		covered := true
 		for _, l := range j.RunsOn {
 			covered = covered && slices.Contains(labels, l)
@@ -177,6 +209,22 @@ func (f *forge) take(runnerUUID string, labels []string) *fakeJob {
 		}
 	}
 	return nil
+}
+
+// fail ends a running job as cut short: a failure.
+func (f *forge) fail(j *fakeJob) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if j.Status == "running" {
+		j.Status = "failure"
+	}
+}
+
+// repoName is a repository's full name.
+func (f *forge) repoName(id int64) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.repos[id][1]
 }
 
 // finish ends a running job with success; one cancelled meanwhile stays cancelled.
@@ -201,8 +249,9 @@ type slotState struct {
 	labels []string
 	job    *fakeJob
 	peak   int
-	// releasedFor is the assignment the broker released.
+	// releasedFor is the assignment the broker released; stop is a pause with stop asked.
 	releasedFor string
+	stop        bool
 }
 
 func (s *slots) Status(_ context.Context, h config.Host) ([]provider.Slot, error) {
@@ -244,7 +293,35 @@ func (s *slots) Release(_ context.Context, h config.Host, container, assignment 
 	return nil
 }
 
-// step lets every assigned runner take its job, and ends the running ones with their peak.
+// Pause with stop marks the slot's job to be cut short at the next step; the slot then holds
+// paused until resumed.
+func (s *slots) Pause(_ context.Context, h config.Host, container string, stop bool) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := s.slots[h.Name+"/"+container]
+	if st == nil {
+		return "", fmt.Errorf("no slot %s", container)
+	}
+	st.stop = stop
+	st.Paused = true
+	return st.State, nil
+}
+
+// Resume puts a paused slot back: ready.
+func (s *slots) Resume(_ context.Context, h config.Host, container string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := s.slots[h.Name+"/"+container]
+	if st == nil {
+		return "", fmt.Errorf("no slot %s", container)
+	}
+	st.Slot = provider.Slot{Host: st.Host, Container: st.Container, State: provider.Ready}
+	st.stop = false
+	return provider.Ready, nil
+}
+
+// step lets every assigned runner take its job, and ends the running ones with their peak
+// (one stopped: failed, and the slot held paused).
 func (s *slots) step(f *forge, peaks map[string]int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -253,12 +330,19 @@ func (s *slots) step(f *forge, peaks map[string]int) {
 		case provider.Assigned:
 			if j := f.take(st.uuid, st.labels); j != nil {
 				st.State, st.job, st.peak = provider.Running, j, peaks[j.Name]
+				st.RunningTask, st.RunningRepo = j.Task, f.repoName(j.RepoID)
 			} else if st.releasedFor == st.Assignment {
 				// Stopped without a job: unused.
 				st.Slot = provider.Slot{Host: st.Host, Container: st.Container, State: provider.Ready,
 					Finished: st.Assignment, Unused: true}
 			}
 		case provider.Running:
+			if st.stop {
+				f.fail(st.job)
+				st.Slot = provider.Slot{Host: st.Host, Container: st.Container, State: provider.Paused, Paused: true,
+					Finished: st.Assignment, Task: st.job.Task, PeakMiB: st.peak / 2, Seconds: 30}
+				continue
+			}
 			f.finish(st.job)
 			st.Slot = provider.Slot{Host: st.Host, Container: st.Container, State: provider.Ready,
 				Finished: st.Assignment, Task: st.job.Task, PeakMiB: st.peak, Seconds: 60}

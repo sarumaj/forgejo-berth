@@ -42,6 +42,8 @@ type State struct {
 	StarveSeconds float64 `json:"starve_seconds"`
 	// Jobs are the waiting jobs, oldest first, with what this look decided for each.
 	Jobs []JobState `json:"jobs"`
+	// Stopped are the runners stopped to make room for jobs to run now.
+	Stopped []StoppedState `json:"stopped"`
 	// Recent are the last runs learned, newest first.
 	Recent []RunState `json:"recent"`
 	// Events are the last events, newest first (at most maxEvents); EventsHour and EventsDay
@@ -145,6 +147,26 @@ type JobState struct {
 	Cores          float64           `json:"cores,omitempty"`
 	Hosts          map[string]string `json:"hosts,omitempty"`
 	StarveIn       float64           `json:"starve_in_seconds,omitempty"`
+	// RunNow is set for a job someone asked to run now (by RunNowBy), MakeRoom when running
+	// jobs may be stopped for it; Stop are the runners stopped for it at this look.
+	RunNow   bool     `json:"run_now,omitempty"`
+	MakeRoom bool     `json:"make_room,omitempty"`
+	RunNowBy string   `json:"run_now_by,omitempty"`
+	Stop     []string `json:"stop,omitempty"`
+}
+
+// StoppedState is a runner stopped to make room, until its slot is resumed and its job runs
+// again.
+type StoppedState struct {
+	Host      string  `json:"host"`
+	Container string  `json:"container"`
+	For       JobRef  `json:"for"`
+	Since     int64   `json:"since"`
+	Task      int64   `json:"task"`
+	TaskRepo  string  `json:"task_repo"`
+	Job       *JobRef `json:"job,omitempty"`
+	Resumed   bool    `json:"resumed"`
+	Rerun     bool    `json:"rerun"`
 }
 
 // RunState is a run learned (history.Run).
@@ -284,14 +306,30 @@ func (b *Broker) publish(now float64, waiting, unservable int, sources map[strin
 	s.StarveSeconds = b.cfg.StarveMinutes * 60
 	s.NextTick = int64(math.Ceil(b.clock() + b.cfg.IntervalSeconds))
 	s.Jobs = []JobState{}
+	b.ctl.Lock()
+	marks := maps.Clone(b.marks)
+	b.ctl.Unlock()
 	for _, d := range b.decisions {
 		e := b.estimates[d.Job.ID]
+		m, marked := marks[d.Job.ID]
 		s.Jobs = append(s.Jobs, JobState{
 			JobRef: b.ref(d.Job), RunsOn: d.Job.RunsOn, WaitedSeconds: math.Round(d.Waited),
 			EstimateMiB: e.peakMiB, EstimateSource: e.source, Outcome: d.Outcome, Reason: d.Reason,
 			Host: d.Host, Container: d.Container, ReserveMiB: d.ReserveMiB, Exclusive: d.Exclusive,
 			Cores: d.Cores, Hosts: d.Hosts, StarveIn: math.Round(d.StarveIn),
+			RunNow: marked, MakeRoom: m.MakeRoom, RunNowBy: m.By, Stop: d.Stop,
 		})
+	}
+	s.Stopped = []StoppedState{}
+	for _, id := range slices.Sorted(maps.Keys(b.stopped)) {
+		st := b.stopped[id]
+		ss := StoppedState{Host: st.Host, Container: st.Container, For: b.ref(st.For), Since: int64(st.Since),
+			Task: st.Task, TaskRepo: st.TaskRepo, Resumed: st.Resumed, Rerun: st.Rerun}
+		if st.Job.ID != 0 {
+			r := b.ref(st.Job)
+			ss.Job = &r
+		}
+		s.Stopped = append(s.Stopped, ss)
 	}
 	s.Recent = []RunState{}
 	runs, err := b.history.Recent(recentRuns)

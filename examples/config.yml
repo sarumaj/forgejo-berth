@@ -75,6 +75,13 @@ runner_prefix: berth-
 # The status page (/, /panel), /state, /metrics and /healthz. The page and the state name
 # the repositories and jobs: keep it on loopback, or behind a proxy that signs people in.
 listen: 127.0.0.1:9877
+# Who may ask for a waiting job to run now (the page's Run now, forgejo-berth run-now): a token,
+# and/or a user a reverse proxy that signs people in names (it must set the header itself).
+# Without it, nobody may. The admin token then needs write:repository too.
+# control:
+#   token_file: control.token
+#   user_header: Remote-User
+#   users: [alice]
 log:
   format: text
   level: info

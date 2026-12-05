@@ -9,6 +9,7 @@
 //	forgejo-berth cycle [--settings-dir DIR] CONTAINER  one slot's reset cycle
 //	forgejo-berth pause [--config FILE] [--stop] HOST/SLOT  holds a slot out of service
 //	forgejo-berth resume [--config FILE] HOST/SLOT      puts it back
+//	forgejo-berth run-now [--config FILE] [--make-room] [--cancel] JOB  a waiting job ahead of the others
 //	forgejo-berth version
 package main
 
@@ -54,6 +55,7 @@ const (
        forgejo-berth cycle [--settings-dir DIR] [--log-format text|json] CONTAINER
        forgejo-berth pause [--config FILE] [--stop] HOST/SLOT
        forgejo-berth resume [--config FILE] HOST/SLOT
+       forgejo-berth run-now [--config FILE] [--make-room] [--cancel] JOB
        forgejo-berth version`
 )
 
@@ -80,6 +82,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return runCycle(args[1:], stdout, stderr)
 	case "pause", "resume":
 		return runPause(args[0], args[1:], stdout, stderr)
+	case "run-now":
+		return runNow(args[1:], stdout, stderr)
 	}
 	fmt.Fprintln(stderr, usage)
 	return 2
@@ -133,6 +137,11 @@ func check(args []string, stdout, stderr io.Writer) int {
 	}
 	if err == nil {
 		err = checkFiles(cfg)
+	}
+	if err == nil && cfg.Control.TokenFile != "" {
+		if _, err = config.ReadSecret(cfg.Control.TokenFile); err != nil {
+			err = fmt.Errorf("control.token_file: %w", err)
+		}
 	}
 	if err != nil {
 		fmt.Fprintln(stderr, err)
@@ -228,7 +237,13 @@ func serve(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 		if err != nil {
 			return err
 		}
-		server := &http.Server{Handler: web.Handler(b), ReadHeaderTimeout: 10 * time.Second}
+		ctl := &web.Control{Broker: b, UserHeader: cfg.Control.UserHeader, Users: cfg.Control.Users}
+		if cfg.Control.TokenFile != "" {
+			if ctl.Token, err = config.ReadSecret(cfg.Control.TokenFile); err != nil {
+				return fmt.Errorf("control.token_file: %w", err)
+			}
+		}
+		server := &http.Server{Handler: web.HandlerWith(b, ctl), ReadHeaderTimeout: 10 * time.Second}
 		go func() {
 			if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				log.Error("the HTTP server stopped", "error", err)
@@ -415,5 +430,76 @@ func runCycle(args []string, stdout, stderr io.Writer) int {
 	system := slot.NewIncus(s)
 	system.Out = stdout
 	slot.NewCycle(s, system, slot.CycleOptions{Log: log, Stopping: stopping.Load}).Run()
+	return 0
+}
+
+// runNow asks the running broker (at its listen address, with control.token_file's token)
+// for a waiting job to run now, or no longer (--cancel).
+func runNow(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("run-now", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	path := fs.String("config", defaultConfig, "the configuration file")
+	makeRoom := fs.Bool("make-room", false, "stop running jobs if no host fits it (they run again from their start)")
+	cancel := fs.Bool("cancel", false, "take the request back")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 1 {
+		fmt.Fprintln(stderr, usage)
+		return 2
+	}
+	var job int64
+	if _, err := fmt.Sscan(fs.Arg(0), &job); err != nil || job <= 0 {
+		fmt.Fprintf(stderr, "%q is not a job's id\n", fs.Arg(0))
+		return 2
+	}
+	cfg, err := config.Load(*path)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if cfg.Listen == "" || cfg.Control.TokenFile == "" {
+		fmt.Fprintln(stderr, "run-now needs listen and control.token_file in the configuration")
+		return 1
+	}
+	token, err := config.ReadSecret(cfg.Control.TokenFile)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	host, port, err := net.SplitHostPort(cfg.Listen)
+	if err != nil {
+		fmt.Fprintf(stderr, "listen %q: %v\n", cfg.Listen, err)
+		return 1
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "127.0.0.1"
+	}
+	address := "http://" + net.JoinHostPort(host, port) + "/run-now"
+	if *cancel {
+		address += "/cancel"
+	}
+	body, _ := json.Marshal(map[string]any{"job": job, "make_room": *makeRoom})
+	req, err := http.NewRequest(http.MethodPost, address, strings.NewReader(string(body)))
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		text, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+		fmt.Fprintf(stderr, "the broker refused: %s %s\n", resp.Status, strings.TrimSpace(string(text)))
+		return 1
+	}
+	if *cancel {
+		fmt.Fprintf(stdout, "job %d: no longer to run now\n", job)
+	} else {
+		fmt.Fprintf(stdout, "job %d: runs now%s; the broker's next look takes it\n", job,
+			map[bool]string{true: ", making room", false: ""}[*makeRoom])
+	}
 	return 0
 }

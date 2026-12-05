@@ -46,6 +46,9 @@ func CheckVolume(name string) error {
 // ownerName is a Forgejo user name.
 var ownerName = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
+// headerName is an HTTP header's name (a token, as RFC 9110 has it).
+var headerName = regexp.MustCompile("^[A-Za-z0-9!#$%&'*+.^_`|~-]+$")
+
 // Config is the whole configuration file.
 type Config struct {
 	Forgejo  Forgejo  `yaml:"forgejo"`
@@ -77,7 +80,10 @@ type Config struct {
 	MetricsFile string `yaml:"metrics_file"`
 	// Shadow computes and logs decisions without acting on them.
 	Shadow bool `yaml:"shadow"`
-	Log    Log  `yaml:"log"`
+	// Control lets people ask for a waiting job to run now (the status page's Run now, the
+	// command run-now); off without a token file or a user header.
+	Control Control `yaml:"control"`
+	Log     Log     `yaml:"log"`
 }
 
 // Forgejo is the instance and the admin token.
@@ -326,6 +332,21 @@ type History struct {
 	Path string `yaml:"path"`
 }
 
+// Control is who may ask the broker for a job to run now.
+type Control struct {
+	// TokenFile holds a token that a request carries (Authorization: Bearer): the command
+	// run-now's, and the status page's once entered there.
+	TokenFile string `yaml:"token_file"`
+	// UserHeader names the header in which a reverse proxy that signs people in names the
+	// one asking (e.g. Remote-User); Users are those of them who may ask (empty: anyone it
+	// names). The proxy must set the header itself, never pass a client's on.
+	UserHeader string   `yaml:"user_header"`
+	Users      []string `yaml:"users"`
+}
+
+// Enabled tells whether anyone may ask.
+func (c Control) Enabled() bool { return c.TokenFile != "" || c.UserHeader != "" }
+
 // Log configures the structured log.
 type Log struct {
 	// Format is text or json.
@@ -466,6 +487,12 @@ func (c *Config) check() error {
 	fail := func(format string, args ...any) { problems = append(problems, fmt.Errorf(format, args...)) }
 	if u, err := url.Parse(c.Forgejo.URL); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
 		fail("forgejo.url must be an http(s) URL")
+	}
+	if len(c.Control.Users) > 0 && c.Control.UserHeader == "" {
+		fail("control.users needs control.user_header")
+	}
+	if c.Control.UserHeader != "" && !headerName.MatchString(c.Control.UserHeader) {
+		fail("control.user_header %q is not a header's name", c.Control.UserHeader)
 	}
 	if c.Forgejo.AdminTokenFile == "" {
 		fail("forgejo.admin_token_file is required")
