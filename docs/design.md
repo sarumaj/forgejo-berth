@@ -834,8 +834,9 @@ logs that it would.
   events of each kind of the last hour and day), `events` (the last 200 events, newest first:
   `at`, `kind`, `message`, `host`, `container`, `job`, `detail`), `estimates`, `jobs_learned`,
   `backoffs` (each job counted: `job_id`, `run_id`, `repo`, `name`, `url`, `unused`,
-  `backed_off`, `until`), `cycles`, the broker's own cycles as their metrics show them,
-  `started` and `version`). A job (`id`, `run_id`, `repo`, `name`) has its page (`url`) once
+  `backed_off`, `until`), `cycles`, the broker's own cycles as their metrics show them, `config`
+  (active settings without tokens or file paths), `started` and `version`). A job (`id`, `run_id`,
+  `repo`, `name`) has its page (`url`) once
   the broker found it (below). The same
   document can be written to `state_file` atomically, for tools that read files, and the
   metrics to `metrics_file` (a node_exporter textfile collector's `.prom` file).
@@ -856,7 +857,7 @@ logs that it would.
   dark, an embedding page to its theme's; unset, each falls back to one that reads on either.
   Repository names link to their Actions on `forgejo.web_url`, jobs to their pages. The event
   cards are buttons that open a `<dialog>` each with the events of their kind kept. The
-  address's hash names a tab (`#hosts`, `#jobs`, `#runners`, `#learned`), a runner
+  address's hash names a tab (`#hosts`, `#jobs`, `#runners`, `#learned`, `#config`), a runner
   (`#runner-<assignment>`, its row shown and marked) or a dialog (`#event-<name>`); choosing a tab
   or an event replaces it (no history entry). While a dialog is open the panel is not read again
   (it would close it), only after. `--berth-bg` is the dialogs' background (the page's `Canvas`

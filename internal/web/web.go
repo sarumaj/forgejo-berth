@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -35,6 +36,9 @@ var pages = template.Must(template.New("").Funcs(template.FuncMap{
 	"ago":          ago,
 	"until":        until,
 	"duration":     duration,
+	"minutes":      func(m float64) string { return duration(m * 60) },
+	"days":         days,
+	"factor":       factor,
 	"mib":          mib,
 	"percent":      percent,
 	"join":         strings.Join,
@@ -244,6 +248,16 @@ func mib(m int) string {
 		return fmt.Sprintf("%d MiB", m)
 	}
 	return fmt.Sprintf("%.1f GiB", float64(m)/1024)
+}
+
+// factor formats a multiplier without trailing zeroes: "1.2×", "1.05×".
+func factor(f float64) string {
+	return strconv.FormatFloat(f, 'f', -1, 64) + "×"
+}
+
+// days formats a day count without trailing zeroes: "14 d", "30 d".
+func days(d float64) string {
+	return strconv.FormatFloat(d, 'f', -1, 64) + " d"
 }
 
 // percent is part of whole in percent, 0 to 100.

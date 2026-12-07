@@ -50,13 +50,19 @@ color:var(--b-muted);font-weight:600;display:inline-flex;gap:.5rem;align-items:c
 .berth .berth-tablist .berth-badge{font-weight:400}
 .berth .berth-pane{display:none}
 #berth-tab-hosts:checked~.berth-pane-hosts,#berth-tab-jobs:checked~.berth-pane-jobs,
-#berth-tab-runners:checked~.berth-pane-runners,#berth-tab-learned:checked~.berth-pane-learned{display:block}
+#berth-tab-runners:checked~.berth-pane-runners,#berth-tab-learned:checked~.berth-pane-learned,
+#berth-tab-config:checked~.berth-pane-config{display:block}
 #berth-tab-hosts:checked~.berth-tablist [for=berth-tab-hosts],#berth-tab-jobs:checked~.berth-tablist [for=berth-tab-jobs],
 #berth-tab-runners:checked~.berth-tablist [for=berth-tab-runners],
-#berth-tab-learned:checked~.berth-tablist [for=berth-tab-learned]{color:var(--b-fg);border-bottom-color:var(--b-accent)}
+#berth-tab-learned:checked~.berth-tablist [for=berth-tab-learned],
+#berth-tab-config:checked~.berth-tablist [for=berth-tab-config]{color:var(--b-fg);border-bottom-color:var(--b-accent)}
 #berth-tab-hosts:focus-visible~.berth-tablist [for=berth-tab-hosts],#berth-tab-jobs:focus-visible~.berth-tablist [for=berth-tab-jobs],
 #berth-tab-runners:focus-visible~.berth-tablist [for=berth-tab-runners],
-#berth-tab-learned:focus-visible~.berth-tablist [for=berth-tab-learned]{outline:2px solid var(--b-accent);outline-offset:-2px}
+#berth-tab-learned:focus-visible~.berth-tablist [for=berth-tab-learned],
+#berth-tab-config:focus-visible~.berth-tablist [for=berth-tab-config]{outline:2px solid var(--b-accent);outline-offset:-2px}
+.berth .berth-kv{display:grid;grid-template-columns:auto 1fr;gap:.25rem 1rem;margin:.25rem 0 0}
+.berth .berth-kv dt{color:var(--b-muted)}
+.berth .berth-kv dd{margin:0;text-align:right;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .berth .berth-pager{display:flex;flex-wrap:wrap;align-items:center;gap:.25rem;margin-top:.75rem}
 .berth .berth-pager button{cursor:pointer;min-width:2.25em;text-align:center;padding:.125rem .5rem;
 border:1px solid var(--b-border);border-radius:var(--b-radius);font:inherit;font-variant-numeric:tabular-nums;
@@ -136,11 +142,13 @@ border:1px solid var(--b-border);border-radius:var(--b-radius);padding:.125rem .
 <input type="radio" class="berth-radio" name="berth-tab" id="berth-tab-jobs" data-tab="jobs">
 <input type="radio" class="berth-radio" name="berth-tab" id="berth-tab-runners" data-tab="runners">
 <input type="radio" class="berth-radio" name="berth-tab" id="berth-tab-learned" data-tab="learned">
+<input type="radio" class="berth-radio" name="berth-tab" id="berth-tab-config" data-tab="config">
 <div class="berth-tablist">
   <label for="berth-tab-hosts">Hosts <span class="berth-badge">{{len .Hosts}}</span></label>
   <label for="berth-tab-jobs">Waiting jobs <span class="berth-badge">{{len .State.Jobs}}</span></label>
   <label for="berth-tab-runners">Runners <span class="berth-badge">{{len .State.Assignments}}</span></label>
   <label for="berth-tab-learned">Recently learned <span class="berth-badge">{{len .State.Recent}}</span></label>
+  <label for="berth-tab-config">Configuration</label>
 </div>
 
 <section class="berth-pane berth-pane-hosts">
@@ -258,6 +266,46 @@ border:1px solid var(--b-border);border-radius:var(--b-radius);padding:.125rem .
   </div>
   {{else}}<p class="berth-empty">Nothing learned yet.</p>{{end}}
 </section>
+
+<section class="berth-pane berth-pane-config">
+  {{with .State.Config}}
+  <div class="berth-hosts">
+    <article class="berth-card">
+      <header><strong>Memory estimation</strong></header>
+      <dl class="berth-kv">
+        <dt>Margin (known job)</dt><dd>{{factor .Estimate.Margin}}</dd>
+        <dt>Margin (family / repo)</dt><dd>{{factor .Estimate.RelativeMargin}}</dd>
+        <dt>History window</dt><dd>{{.Estimate.HistoryRuns}} runs{{if gt .Estimate.SpikeDays 0.0}} or {{days .Estimate.SpikeDays}}{{end}}</dd>
+        <dt>Floor</dt><dd>{{mib .Estimate.FloorMiB}}</dd>
+        <dt>Unknown repo</dt><dd>{{if .Estimate.UnknownMiB}}{{mib .Estimate.UnknownMiB}}{{else}}a host alone{{end}}</dd>
+        <dt>Retention</dt><dd>{{days .Estimate.RetentionDays}}</dd>
+      </dl>
+    </article>
+    <article class="berth-card">
+      <header><strong>Scheduling &amp; CPU</strong></header>
+      <dl class="berth-kv">
+        <dt>CPU overcommit</dt><dd>{{if gt .CPU.Overcommit 0.0}}{{factor .CPU.Overcommit}}{{else}}off (memory only){{end}}</dd>
+        <dt>Unknown job CPU</dt><dd>{{printf "%.1f" .CPU.UnknownCores}} cores</dd>
+        <dt>Poll interval</dt><dd>{{duration .IntervalSeconds}}</dd>
+        <dt>Starve timeout</dt><dd>{{minutes .StarveMinutes}}</dd>
+        <dt>Unused runner release</dt><dd>{{minutes .UnusedMinutes}}</dd>
+        <dt>Back-off</dt><dd>{{if .Backoff.UnusedRuns}}after {{.Backoff.UnusedRuns}} unused ({{minutes .Backoff.BaseMinutes}}–{{minutes .Backoff.MaxMinutes}}){{else}}off{{end}}</dd>
+      </dl>
+    </article>
+    <article class="berth-card">
+      <header><strong>Broker &amp; access</strong></header>
+      <dl class="berth-kv">
+        <dt>Provider</dt><dd>{{.Provider}}</dd>
+        <dt>Mode</dt><dd>{{if $.State.Shadow}}shadow{{else}}live{{end}}</dd>
+        <dt>Runner prefix</dt><dd>{{.RunnerPrefix}}</dd>
+        <dt>Trusted owners</dt><dd>{{if .TrustedOwners}}{{join .TrustedOwners ", "}}{{else}}none{{end}}</dd>
+        <dt>Trusted labels</dt><dd>{{if .TrustedLabels}}{{join .TrustedLabels ", "}}{{else}}none{{end}}</dd>
+        <dt>Shared labels</dt><dd>{{if .SharedLabels}}{{join .SharedLabels ", "}}{{else}}none{{end}}</dd>
+      </dl>
+    </article>
+  </div>
+  {{else}}<p class="berth-empty">No configuration reported.</p>{{end}}
+</section>
 </div>
 
 {{if .Events}}<section class="berth-events" aria-labelledby="berth-events-title">
@@ -302,7 +350,7 @@ border:1px solid var(--b-border);border-radius:var(--b-radius);padding:.125rem .
 // from its container's data-berth-src (default "panel", beside the status page), the tab,
 // the tables' search, filter, order, rows a page and page, and the details opened kept;
 // not while an event's dialog is open, which would close. The address's hash names the tab
-// (#hosts, #jobs, #runners, #learned), a runner (#runner-<assignment>) or an event's dialog
+// (#hosts, #jobs, #runners, #learned, #config), a runner (#runner-<assignment>) or an event's dialog
 // (#event-<name>). Without scripts the times stand still, the tables show every row, the
 // event cards open nothing, and the status page reloads itself (see page.html).
 "use strict";
@@ -559,7 +607,7 @@ border:1px solid var(--b-border);border-radius:var(--b-radius);padding:.125rem .
   // The hash: a tab, a runner (its row shown) or an event's dialog. It is read on the first
   // panel and when it changes; choosing a tab or an event writes it, without a new entry in
   // the history.
-  const tabs = ["hosts", "jobs", "runners", "learned"];
+  const tabs = ["hosts", "jobs", "runners", "learned", "config"];
   const current = () => root.querySelector(".berth");
   const hashOf = (b) => `#${b.querySelector(".berth-radio:checked")?.dataset.tab || "hosts"}`;
   const setHash = (hash) => {

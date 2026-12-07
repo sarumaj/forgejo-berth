@@ -241,9 +241,19 @@ func TestANewJobGetsItsOwnersRunnerOnAHostAlone(t *testing.T) {
 	if state.NextTick <= state.LastTick || state.IntervalSeconds == 0 {
 		t.Fatalf("next tick %d, last %d", state.NextTick, state.LastTick)
 	}
+	if state.Config == nil || state.Config.Estimate.Margin != h.cfg.Estimate.Margin ||
+		state.Config.Estimate.RelativeMargin != h.cfg.Estimate.RelativeMargin ||
+		state.Config.Provider != h.cfg.Provider.Type ||
+		!reflect.DeepEqual(state.Config.TrustedOwners, []string{"alice", "bob"}) {
+		t.Fatalf("config %+v", state.Config)
+	}
 	data, _ := json.Marshal(state)
 	if strings.Contains(string(data), "secret-token") || strings.Contains(h.logs.String(), "secret-token") {
 		t.Fatal("a runner token is in the state or the log")
+	}
+	if strings.Contains(string(data), h.cfg.Forgejo.AdminTokenFile) ||
+		strings.Contains(string(data), h.cfg.Trusted.Owners["alice"]) {
+		t.Fatal("a token file path is in the state")
 	}
 	held, _ := h.history.Held()
 	if strings.Contains(fmt.Sprint(held), "secret-token") {
