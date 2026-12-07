@@ -59,6 +59,7 @@ type Config struct {
 	Estimate Estimate `yaml:"estimate"`
 	CPU      CPU      `yaml:"cpu"`
 	Backoff  Backoff  `yaml:"backoff"`
+	Prune    Prune    `yaml:"prune"`
 	History  History  `yaml:"history"`
 
 	// IntervalSeconds is the time between two looks at the jobs and the slots.
@@ -327,6 +328,28 @@ func (b Backoff) Runs() int {
 	return *b.UnusedRuns
 }
 
+// Prune cancels waiting runs that are already obsolete before a runner is assigned to them:
+// pull requests closed or moved on to a newer commit, deleted branches, and optionally older
+// branch pushes superseded by a newer run of the same workflow. Off until at least one rule
+// is enabled; requires write:repository on the admin token.
+type Prune struct {
+	// ClosedPRs cancels waiting pull_request runs whose pull request is closed (merged or
+	// abandoned) or whose head commit has moved on from the run's commit.
+	ClosedPRs bool `yaml:"closed_prs"`
+	// DeletedBranches cancels waiting push runs whose branch no longer exists.
+	DeletedBranches bool `yaml:"deleted_branches"`
+	// SupersededBranches cancels waiting push runs on a branch when a newer non-cancelled
+	// run of the same workflow exists on that branch.
+	SupersededBranches bool `yaml:"superseded_branches"`
+	// CheckSeconds is how often a waiting run that is still valid is re-checked.
+	CheckSeconds float64 `yaml:"check_seconds"`
+}
+
+// Enabled tells whether any pruning rule is on.
+func (p Prune) Enabled() bool {
+	return p.ClosedPRs || p.DeletedBranches || p.SupersededBranches
+}
+
 // History is where runs and kept assignments are stored.
 type History struct {
 	Path string `yaml:"path"`
@@ -469,6 +492,7 @@ func (c *Config) defaults() {
 	}
 	setFloat(&c.Backoff.BaseMinutes, c.UnusedMinutes)
 	setFloat(&c.Backoff.MaxMinutes, 240)
+	setFloat(&c.Prune.CheckSeconds, 60)
 	if c.History.Path == "" {
 		c.History.Path = "/var/lib/forgejo-berth/history.sqlite"
 	}
@@ -552,6 +576,9 @@ func (c *Config) check() error {
 	}
 	if bo := c.Backoff; bo.Runs() < 0 || bo.BaseMinutes < 0 || bo.MaxMinutes < bo.BaseMinutes {
 		fail("backoff: unused_runs and base_minutes cannot be negative, max_minutes not below base_minutes")
+	}
+	if c.Prune.CheckSeconds < 1 {
+		fail("prune.check_seconds must be at least 1")
 	}
 	if c.UnusedMinutes < 1 || c.UnusedMinutes > 24*60 {
 		fail("unused_minutes must be between 1 and 1440")

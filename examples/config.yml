@@ -65,6 +65,14 @@ backoff:
   unused_runs: 3
   max_minutes: 240
 
+# Cancel waiting runs that are already obsolete before assigning a runner (all off by default;
+# requires write:repository on the admin token). Tags, scheduled runs and Run now are untouched.
+# prune:
+#   closed_prs: true
+#   deleted_branches: true
+#   superseded_branches: false
+#   check_seconds: 60
+
 history:
   path: /var/lib/forgejo-berth/history.sqlite
 

@@ -758,6 +758,32 @@ Runners that cannot reach Forgejo at all go unused too, and back every job off a
 the back-off then slows the churn of a broken setup as well. `unused` rising without `learned`
 shows that case.
 
+### Pruning obsolete runs
+
+Workflow `concurrency` groups cancel superseded runs of a branch or pull request only when a new
+run arrives in the same group. Closing or merging a pull request, or deleting a branch, triggers
+no new run, so waiting runs for merged PRs and deleted branches would otherwise sit in the queue
+and consume slots.
+
+When any rule under `prune` is enabled (all are off by default, and cancelling requires
+`write:repository` on the admin token), berth inspects waiting runs oldest first before assigning
+runners (at most 10 distinct runs per look, re-checking each still-valid run every
+`prune.check_seconds`, default 60 s) and cancels runs that are already obsolete:
+
+- `prune.closed_prs`: `pull_request` and `pull_request_target` runs whose pull request is closed
+  (`pr_closed`), plus `pull_request` runs whose pull request's head commit has moved on
+  (`pr_superseded`; `pull_request_target` carries the base commit and skips head comparison).
+- `prune.deleted_branches`: branch `push` runs (identified strictly from `refs/heads/…` in the
+  run's event payload) whose branch is marked deleted or returns HTTP 404 (`branch_deleted`).
+- `prune.superseded_branches`: branch `push` runs when a newer non-cancelled `push` run of the
+  same workflow exists on that branch (`branch_superseded`). Checking for a newer run of the same
+  workflow rather than `commit_sha != branch_head` protects path-filtered workflows whose commit
+  lags the branch head.
+
+Tag pushes (`refs/tags/…`), `schedule` runs, `workflow_dispatch` runs, and any run with a job
+marked to run now are never pruned. Transient API errors never trigger a cancellation. In shadow
+mode, berth logs what it would cancel once per run without cancelling or dropping jobs.
+
 ### Release and loss
 
 - An assigned runner none of whose candidate jobs waits any more (cancelled, deleted, taken by
@@ -933,23 +959,28 @@ nothing it should delete and deletes its leftovers).
 
 ## Forgejo API used
 
-| Call                                                        | Token        | Purpose             |
-| ----------------------------------------------------------- | ------------ | ------------------- |
-| `GET /api/v1/admin/runners/jobs`                            | admin        | waiting jobs        |
-| `GET /api/v1/repositories/{id}`                             | admin        | owner and full name |
-| `POST /api/v1/admin/actions/runners`                        | admin        | global runner       |
-| `POST /api/v1/user/actions/runners`                         | owner        | owner's runner      |
-| `GET`, `DELETE` the same paths (`/{id}`)                    | admin, owner | sweep, delete       |
-| `GET /api/v1/repos/{owner}/{repo}/actions/runs/{id}/jobs`   | admin        | task id, conclusion |
-| `POST /api/v1/repos/{owner}/{repo}/actions/runners`         | admin        | an urgent job's     |
-| `POST /api/v1/repos/{owner}/{repo}/actions/jobs/{id}/rerun` | admin        | a stopped job again |
+| Call                                                        | Token        | Purpose                     |
+| ----------------------------------------------------------- | ------------ | --------------------------- |
+| `GET /api/v1/admin/runners/jobs`                            | admin        | waiting jobs                |
+| `GET /api/v1/repositories/{id}`                             | admin        | owner and full name         |
+| `POST /api/v1/admin/actions/runners`                        | admin        | global runner               |
+| `POST /api/v1/user/actions/runners`                         | owner        | owner's runner              |
+| `GET`, `DELETE` the same paths (`/{id}`)                    | admin, owner | sweep, delete               |
+| `GET /api/v1/repos/{owner}/{repo}/actions/runs/{id}/jobs`   | admin        | task id, conclusion         |
+| `POST /api/v1/repos/{owner}/{repo}/actions/runners`         | admin        | an urgent job's             |
+| `POST /api/v1/repos/{owner}/{repo}/actions/jobs/{id}/rerun` | admin        | a stopped job again         |
+| `GET /api/v1/repos/{owner}/{repo}/actions/runs/{id}`        | admin        | obsolete-run metadata       |
+| `GET /api/v1/repos/{owner}/{repo}/pulls/{number}`           | admin        | closed/stale PR check       |
+| `GET /api/v1/repos/{owner}/{repo}/branches/{branch}`        | admin        | deleted branch check        |
+| `GET /api/v1/repos/{owner}/{repo}/actions/runs`             | admin        | superseded branch run check |
+| `POST /api/v1/repos/{owner}/{repo}/actions/runs/{id}/cancel`| admin        | cancel obsolete waiting run |
 
 The registration body is `{"name": …, "ephemeral": true}`; the answer has `id`, `uuid` and `token`.
 An owner's token needs `write:user`; the admin token `write:admin` and `read:repository`, and
-`write:repository` to run jobs now (a repository's runner, a rerun). Lists are paged (`page`,
-`limit=50`, at most 40 pages), with or without a wrapping object (`jobs`, `runners`). A 404 on
-delete is success (Forgejo removed the ephemeral runner after its job). Tested against Forgejo 17
-and forgejo-runner 13.
+`write:repository` to run jobs now (a repository's runner, a rerun) or prune obsolete runs. Lists
+are paged (`page`, `limit=50`, at most 40 pages), with or without a wrapping object (`jobs`,
+`runners`). A 404 on delete is success (Forgejo removed the ephemeral runner after its job). Tested
+against Forgejo 17 and forgejo-runner 13.
 
 ## Testing
 

@@ -290,6 +290,7 @@ border:1px solid var(--b-border);border-radius:var(--b-radius);padding:.125rem .
         <dt>Starve timeout</dt><dd>{{minutes .StarveMinutes}}</dd>
         <dt>Unused runner release</dt><dd>{{minutes .UnusedMinutes}}</dd>
         <dt>Back-off</dt><dd>{{if .Backoff.UnusedRuns}}after {{.Backoff.UnusedRuns}} unused ({{minutes .Backoff.BaseMinutes}}–{{minutes .Backoff.MaxMinutes}}){{else}}off{{end}}</dd>
+        <dt>Obsolete runs</dt><dd>{{pruneRules .Prune}}</dd>
       </dl>
     </article>
     <article class="berth-card">

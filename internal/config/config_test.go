@@ -337,3 +337,18 @@ func TestControl(t *testing.T) {
 		t.Fatalf("control: %+v, %v", c.Control, err)
 	}
 }
+
+func TestPrune(t *testing.T) {
+	c, err := Parse([]byte(minimal))
+	if err != nil || c.Prune.Enabled() || c.Prune.CheckSeconds != 60 {
+		t.Fatalf("prune defaults: %+v, %v", c.Prune, err)
+	}
+	c, err = Parse([]byte(minimal + "prune: {closed_prs: true, deleted_branches: true, superseded_branches: true, check_seconds: 30}\n"))
+	if err != nil || !c.Prune.Enabled() || !c.Prune.ClosedPRs || !c.Prune.DeletedBranches || !c.Prune.SupersededBranches || c.Prune.CheckSeconds != 30 {
+		t.Fatalf("prune enabled: %+v, %v", c.Prune, err)
+	}
+	_, err = Parse([]byte(minimal + "prune: {closed_prs: true, check_seconds: -5}\n"))
+	if err == nil || !strings.Contains(err.Error(), "prune.check_seconds") {
+		t.Fatalf("negative check_seconds: %v", err)
+	}
+}

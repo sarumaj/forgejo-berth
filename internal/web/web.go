@@ -37,6 +37,7 @@ var pages = template.Must(template.New("").Funcs(template.FuncMap{
 	"until":        until,
 	"duration":     duration,
 	"minutes":      func(m float64) string { return duration(m * 60) },
+	"pruneRules":   pruneRules,
 	"days":         days,
 	"factor":       factor,
 	"mib":          mib,
@@ -155,6 +156,7 @@ var eventKinds = []event{
 	{Name: "backed_off", Label: "Back-offs", Hint: "a job held back, its runners went unused", Class: "berth-warn"},
 	{Name: "failed", Label: "Runners that failed", Hint: "not registered or not started", Class: "berth-bad"},
 	{Name: "abandoned", Label: "Jobs abandoned", Hint: "gone from Forgejo while a runner ran them", Class: "berth-bad"},
+	{Name: "pruned", Label: "Runs pruned", Hint: "waiting runs cancelled as already obsolete", Class: ""},
 }
 
 // events are the state's counters as cards: the known ones in their order, then the others,
@@ -258,6 +260,24 @@ func factor(f float64) string {
 // days formats a day count without trailing zeroes: "14 d", "30 d".
 func days(d float64) string {
 	return strconv.FormatFloat(d, 'f', -1, 64) + " d"
+}
+
+// pruneRules summarises the active obsolete-run pruning rules.
+func pruneRules(p broker.PruneConfigState) string {
+	var rules []string
+	if p.ClosedPRs {
+		rules = append(rules, "closed PRs")
+	}
+	if p.DeletedBranches {
+		rules = append(rules, "deleted branches")
+	}
+	if p.SupersededBranches {
+		rules = append(rules, "superseded branches")
+	}
+	if len(rules) == 0 {
+		return "off"
+	}
+	return strings.Join(rules, ", ") + " (every " + duration(p.CheckSeconds) + ")"
 }
 
 // percent is part of whole in percent, 0 to 100.
