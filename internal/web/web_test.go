@@ -100,7 +100,7 @@ func TestThePanelIsAFragment(t *testing.T) {
 
 func TestAnEmptyLook(t *testing.T) {
 	body := get(t, "/", fixed{broker.State{}, false}).Body.String()
-	for _, want := range []string{`<span data-ago="0">never</span>`, "No job waits.", "No runner is out.", "Nothing learned yet."} {
+	for _, want := range []string{`<span data-ago="0">never</span>`, "No job waits.", "No runner is out.", "Nothing learned yet.", "No configuration reported."} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page lacks %q", want)
 		}
@@ -231,6 +231,42 @@ func TestAnIdleRunnerShowsTheJobsItMayTake(t *testing.T) {
 	s.Assignments[0].SlotState = provider.Assigned
 	body := get(t, "/panel", fixed{s, true}).Body.String()
 	for _, want := range []string{`<span class="berth-badge ">waiting for its job</span>`, "may take", "and 4 more"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the panel lacks %q", want)
+		}
+	}
+}
+
+func TestTheConfigurationTabShowsActiveSettings(t *testing.T) {
+	s := sample()
+	s.Config = &broker.ConfigState{
+		Provider: "incus", IntervalSeconds: 10, UnusedMinutes: 15, StarveMinutes: 10, RunnerPrefix: "broker-",
+		Estimate: broker.EstimateConfigState{
+			HistoryRuns: 5, SpikeDays: 14, Margin: 1.05, RelativeMargin: 1.25,
+			FloorMiB: 512, UnknownMiB: 6144, RetentionDays: 180,
+		},
+		CPU:           broker.CPUConfigState{Overcommit: 0, UnknownCores: 1},
+		Backoff:       broker.BackoffConfigState{UnusedRuns: 3, BaseMinutes: 15, MaxMinutes: 240},
+		TrustedOwners: []string{"alice", "bob"},
+		TrustedLabels: []string{"ubuntu-latest", "docker"},
+		SharedLabels:  []string{"docker"},
+	}
+	body := get(t, "/panel", fixed{s, true}).Body.String()
+	for _, want := range []string{
+		`id="berth-tab-config" data-tab="config">`,
+		`<label for="berth-tab-config">Configuration</label>`,
+		`<section class="berth-pane berth-pane-config">`,
+		"<dt>Margin (known job)</dt><dd>1.05×</dd>",
+		"<dt>Margin (family / repo)</dt><dd>1.25×</dd>",
+		"<dt>History window</dt><dd>5 runs or 14 d</dd>",
+		"<dt>Floor</dt><dd>512 MiB</dd>",
+		"<dt>Unknown repo</dt><dd>6.0 GiB</dd>",
+		"<dt>Retention</dt><dd>180 d</dd>",
+		"<dt>CPU overcommit</dt><dd>off (memory only)</dd>",
+		"<dt>Provider</dt><dd>incus</dd>",
+		"<dt>Runner prefix</dt><dd>broker-</dd>",
+		"<dt>Trusted owners</dt><dd>alice, bob</dd>",
+	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the panel lacks %q", want)
 		}

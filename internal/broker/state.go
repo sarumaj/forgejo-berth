@@ -54,6 +54,47 @@ type State struct {
 	EventsDay  map[string]int `json:"events_day"`
 	Started    int64          `json:"started"`
 	Version    string         `json:"version,omitempty"`
+	// Config is the broker's active settings, without tokens or file paths.
+	Config *ConfigState `json:"config,omitempty"`
+}
+
+// ConfigState is the broker's active settings, without tokens or file paths.
+type ConfigState struct {
+	Provider        string              `json:"provider"`
+	IntervalSeconds float64             `json:"interval_seconds"`
+	UnusedMinutes   float64             `json:"unused_minutes"`
+	StarveMinutes   float64             `json:"starve_minutes"`
+	RunnerPrefix    string              `json:"runner_prefix"`
+	Estimate        EstimateConfigState `json:"estimate"`
+	CPU             CPUConfigState      `json:"cpu"`
+	Backoff         BackoffConfigState  `json:"backoff"`
+	TrustedOwners   []string            `json:"trusted_owners,omitempty"`
+	TrustedLabels   []string            `json:"trusted_labels,omitempty"`
+	SharedLabels    []string            `json:"shared_labels,omitempty"`
+}
+
+// EstimateConfigState holds the memory estimation settings.
+type EstimateConfigState struct {
+	HistoryRuns    int     `json:"history_runs"`
+	SpikeDays      float64 `json:"spike_days"`
+	Margin         float64 `json:"margin"`
+	RelativeMargin float64 `json:"relative_margin"`
+	FloorMiB       int     `json:"floor_mib"`
+	UnknownMiB     int     `json:"unknown_mib"`
+	RetentionDays  float64 `json:"retention_days"`
+}
+
+// CPUConfigState holds the CPU admission settings.
+type CPUConfigState struct {
+	Overcommit   float64 `json:"overcommit"`
+	UnknownCores float64 `json:"unknown_cores"`
+}
+
+// BackoffConfigState holds the unused-runner back-off settings.
+type BackoffConfigState struct {
+	UnusedRuns  int     `json:"unused_runs"`
+	BaseMinutes float64 `json:"base_minutes"`
+	MaxMinutes  float64 `json:"max_minutes"`
 }
 
 // HostState is a host's part of the state.
@@ -305,6 +346,34 @@ func (b *Broker) publish(now float64, waiting, unservable int, sources map[strin
 	s.ForgejoURL = strings.TrimRight(b.cfg.Forgejo.WebURL, "/")
 	s.StarveSeconds = b.cfg.StarveMinutes * 60
 	s.NextTick = int64(math.Ceil(b.clock() + b.cfg.IntervalSeconds))
+	s.Config = &ConfigState{
+		Provider:        b.cfg.Provider.Type,
+		IntervalSeconds: b.cfg.IntervalSeconds,
+		UnusedMinutes:   b.cfg.UnusedMinutes,
+		StarveMinutes:   b.cfg.StarveMinutes,
+		RunnerPrefix:    b.cfg.RunnerPrefix,
+		Estimate: EstimateConfigState{
+			HistoryRuns:    b.cfg.Estimate.HistoryRuns,
+			SpikeDays:      b.cfg.Estimate.SpikeDays,
+			Margin:         b.cfg.Estimate.Margin,
+			RelativeMargin: b.cfg.Estimate.RelativeMargin,
+			FloorMiB:       b.cfg.Estimate.FloorMiB,
+			UnknownMiB:     b.cfg.Estimate.Unknown(),
+			RetentionDays:  b.cfg.Estimate.RetentionDays,
+		},
+		CPU: CPUConfigState{
+			Overcommit:   b.cfg.CPU.Overcommit,
+			UnknownCores: b.cfg.CPU.UnknownCores,
+		},
+		Backoff: BackoffConfigState{
+			UnusedRuns:  b.cfg.Backoff.Runs(),
+			BaseMinutes: b.cfg.Backoff.BaseMinutes,
+			MaxMinutes:  b.cfg.Backoff.MaxMinutes,
+		},
+		TrustedOwners: slices.Sorted(maps.Keys(b.cfg.Trusted.Owners)),
+		TrustedLabels: slices.Clone(b.cfg.Trusted.Labels),
+		SharedLabels:  slices.Clone(b.cfg.Shared.Labels),
+	}
 	s.Jobs = []JobState{}
 	b.ctl.Lock()
 	marks := maps.Clone(b.marks)

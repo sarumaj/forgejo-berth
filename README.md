@@ -485,15 +485,17 @@ address (default `run-now` beside the panel), with its own sign-in.
   when it is tried again), the runners out (what each slot does, and the job its runner runs with
   its run's title and number and for how long, or the jobs it may take), and the last 100 runs
   learned with how they ended and their peak against what was reserved (a filter shows those over
-  it alone). Jobs link to their pages in Forgejo. Above them: when the next look comes, the
+  it alone), and the broker's active configuration (estimation margins and windows, CPU admission,
+  scheduling timeouts, back-off, provider and labels, without tokens or paths). Jobs link to their
+  pages in Forgejo. Above them: when the next look comes, the
   version and since when the broker runs; below them, the events since the start as cards (each
   event's name, coloured by its kind, what it counts, its count, and those of the last hour and
   day; the ones still at none dimmed). A card opens a dialog with the last events of its kind:
   when, where, what happened, the job and the details (an error, the figures). Each table has a
   search (every word, in any column), headers that sort it (ascending, descending, then the
   broker's order again) and pages of 10, 25, 50 or 100 rows or all of them, a choice the browser
-  remembers per table. The address's hash names a tab (`#hosts`, `#jobs`, `#runners`,
-  `#learned`), a runner (`#runner-<assignment>`) or an event's dialog (`#event-<name>`), for
+  remembers per table. The address's hash names a tab (`#hosts`, `#jobs`, `#runners`, `#learned`,
+  `#config`), a runner (`#runner-<assignment>`) or an event's dialog (`#event-<name>`), for
   links. The tabs are CSS alone; a small inline script runs the tables and the dialogs, follows
   the hash, counts the times each second and reads the panel again after each look (not while a
   dialog is open), keeping the tab, the tables' search, filter, order and page, and the details
@@ -514,7 +516,8 @@ address (default `run-now` beside the panel), with its own sign-in.
   tokens) with the first jobs each may take and the job each runs, the waiting jobs with the last
   look's decisions (`jobs`), the runs learned last (`recent`), the counters, those of the last
   hour and day and the last 200 events (`events`), the estimates' sources, the jobs' back-offs
-  (`backoffs`), the cycles the broker runs (`cycles`), `next_tick`, `started` and `version`.
+  (`backoffs`), the cycles the broker runs (`cycles`), the active configuration (`config`, without
+  tokens or paths), `next_tick`, `started` and `version`.
 - `GET /healthz`: 200 while the last look is recent.
 - Logs: structured (`log/slog`), one line per decision.
 
