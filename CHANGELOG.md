@@ -6,6 +6,16 @@ Unreleased section.
 
 ## Unreleased
 
+## 0.11.0 - 2026-12-07
+
+### Added
+
+- **web:** display active configuration in a Configuration tab
+
+### Dependencies
+
+- update module modernc.org/sqlite to v1.64.0
+
 ## 0.10.0 - 2026-12-05
 
 ### Added
