@@ -6,6 +6,12 @@ Unreleased section.
 
 ## Unreleased
 
+## 0.12.0 - 2026-12-07
+
+### Added
+
+- prune obsolete waiting runs before assigning runners
+
 ## 0.11.0 - 2026-12-07
 
 ### Added
