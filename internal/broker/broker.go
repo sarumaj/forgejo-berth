@@ -45,7 +45,7 @@ var learnedEnds = []string{"success", "failure"}
 
 // Events are the counters the broker keeps.
 var Events = []string{"assigned", "learned", "unlearned", "unused", "failed", "underestimated",
-	"released", "would_assign", "backed_off", "abandoned", "run_now", "made_room", "rerun"}
+	"released", "would_assign", "backed_off", "abandoned", "run_now", "made_room", "rerun", "pruned"}
 
 // Runner is a runner of one of the broker's scopes.
 type Runner struct {
@@ -160,6 +160,13 @@ type Broker struct {
 	waitingNow map[int64]Job
 	cancelled  []cancelled
 	stopped    map[string]*Stopped
+	// pruneChecked tracks when each waiting run was last checked for obsolescence,
+	// pruneRunCache caches its immutable metadata while it waits, pruneShadow deduplicates
+	// shadow-mode logs, and prunedReasons counts cancellations by reason.
+	pruneChecked  map[int64]float64
+	pruneRunCache map[int64]Run
+	pruneShadow   map[int64]bool
+	prunedReasons map[string]int
 }
 
 // jobEstimate is a waiting job's learned peak (0: none) and where it came from.
@@ -183,32 +190,36 @@ type Options struct {
 // New makes a broker; it takes over the assignments kept in the history.
 func New(cfg *config.Config, o Options) (*Broker, error) {
 	b := &Broker{
-		cfg:          cfg,
-		forge:        o.Forge,
-		slots:        o.Provider,
-		history:      o.History,
-		log:          o.Log,
-		now:          o.Now,
-		shadow:       cfg.Shadow || o.History.ReadOnly(),
-		counts:       map[string]int{},
-		sources:      map[string]int{},
-		reachable:    map[string]bool{},
-		orphaned:     map[string]int{},
-		released:     map[string]bool{},
-		gone:         map[string]int{},
-		lookedAt:     map[string]float64{},
-		abandoned:    map[string]bool{},
-		firstSeen:    map[int64]float64{},
-		backoffs:     map[int64]Backoff{},
-		times:        map[string][]float64{},
-		version:      o.Version,
-		links:        map[int64]string{},
-		linkTried:    map[int64]float64{},
-		tasks:        map[string]Task{},
-		runningSince: map[string]float64{},
-		marks:        map[int64]Mark{},
-		waitingNow:   map[int64]Job{},
-		stopped:      map[string]*Stopped{},
+		cfg:           cfg,
+		forge:         o.Forge,
+		slots:         o.Provider,
+		history:       o.History,
+		log:           o.Log,
+		now:           o.Now,
+		shadow:        cfg.Shadow || o.History.ReadOnly(),
+		counts:        map[string]int{},
+		sources:       map[string]int{},
+		reachable:     map[string]bool{},
+		orphaned:      map[string]int{},
+		released:      map[string]bool{},
+		gone:          map[string]int{},
+		lookedAt:      map[string]float64{},
+		abandoned:     map[string]bool{},
+		firstSeen:     map[int64]float64{},
+		backoffs:      map[int64]Backoff{},
+		times:         map[string][]float64{},
+		version:       o.Version,
+		links:         map[int64]string{},
+		linkTried:     map[int64]float64{},
+		tasks:         map[string]Task{},
+		runningSince:  map[string]float64{},
+		marks:         map[int64]Mark{},
+		waitingNow:    map[int64]Job{},
+		stopped:       map[string]*Stopped{},
+		pruneChecked:  map[int64]float64{},
+		pruneRunCache: map[int64]Run{},
+		pruneShadow:   map[int64]bool{},
+		prunedReasons: map[string]int{},
 	}
 	if b.log == nil {
 		b.log = slog.Default()
@@ -219,6 +230,11 @@ func New(cfg *config.Config, o Options) (*Broker, error) {
 	b.started = b.clock()
 	for _, e := range Events {
 		b.counts[e] = 0
+	}
+	if cfg.Prune.Enabled() {
+		for _, r := range PruneReasons {
+			b.prunedReasons[r] = 0
+		}
 	}
 	held, err := b.loadHeld()
 	if err != nil {
@@ -305,6 +321,7 @@ func (b *Broker) Tick(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("the waiting jobs: %w", err)
 	}
+	jobs = b.pruneObsolete(ctx, jobs, now)
 	unservable := 0
 	sources := map[string]int{}
 	estimates := map[int64]jobEstimate{}

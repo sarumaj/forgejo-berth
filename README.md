@@ -243,6 +243,10 @@ path is looked up in `$CREDENTIALS_DIRECTORY` when set (systemd's `LoadCredentia
 | `backoff.unused_runs`             | 3                                       | runners in a row gone unused that hold a waiting job back; 0: off                       |
 | `backoff.base_minutes`            | `unused_minutes`                        | the first back-off, doubled for each further unused runner                              |
 | `backoff.max_minutes`             | 240                                     | the longest back-off                                                                    |
+| `prune.closed_prs`                | false                                   | cancel waiting PR runs once closed or superseded by a newer head commit                 |
+| `prune.deleted_branches`          | false                                   | cancel waiting branch push runs whose branch no longer exists (tags untouched)          |
+| `prune.superseded_branches`       | false                                   | cancel waiting branch push runs superseded by a newer run of the same workflow          |
+| `prune.check_seconds`             | 60                                      | how often a still-valid waiting run is re-checked when pruning is enabled               |
 | `history.path`                    | `/var/lib/forgejo-berth/history.sqlite` | runs and kept assignments                                                               |
 | `interval_seconds`                | 10                                      | between looks                                                                           |
 | `unused_minutes`                  | 15                                      | a runner without a job is stopped after that                                            |
@@ -466,7 +470,8 @@ address (default `run-now` beside the panel), with its own sign-in.
 - `GET /metrics`: `forgejo_berth_last_tick_seconds`, `forgejo_berth_waiting_jobs{kind}`,
   `forgejo_berth_host_reachable{host}`, `forgejo_berth_reserved_mib{host}`,
   `forgejo_berth_events_total{event}` (`assigned`, `learned`, `unlearned`, `unused`, `failed`,
-  `underestimated`, `released`, `would_assign`, `backed_off`, `abandoned`),
+  `underestimated`, `released`, `would_assign`, `backed_off`, `abandoned`, `pruned`),
+  `forgejo_berth_pruned_runs_total{reason}` (when `prune` is enabled),
   `forgejo_berth_estimates{source}`,
   `forgejo_berth_jobs_learned`, `forgejo_berth_backed_off_jobs`, `forgejo_berth_shadow`. Each
   slot's reset cycle has `forgejo_berth_cycle_state{container,state}`,

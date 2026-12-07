@@ -25,8 +25,10 @@ type State struct {
 	Hosts       map[string]HostState `json:"hosts"`
 	Assignments []AssignmentState    `json:"assignments"`
 	Counts      map[string]int       `json:"counts"`
-	Estimates   map[string]int       `json:"estimates"`
-	JobsLearned int                  `json:"jobs_learned"`
+	// Pruned counts obsolete waiting runs cancelled by reason (omitted when pruning is off).
+	Pruned      map[string]int `json:"pruned,omitempty"`
+	Estimates   map[string]int `json:"estimates"`
+	JobsLearned int            `json:"jobs_learned"`
 	// Backoffs are the waiting jobs whose runners went unused, held back or counting.
 	Backoffs []BackoffState `json:"backoffs"`
 	// Cycles are the slots' reset cycles the broker runs itself (the docker and incus
@@ -68,6 +70,7 @@ type ConfigState struct {
 	Estimate        EstimateConfigState `json:"estimate"`
 	CPU             CPUConfigState      `json:"cpu"`
 	Backoff         BackoffConfigState  `json:"backoff"`
+	Prune           PruneConfigState    `json:"prune"`
 	TrustedOwners   []string            `json:"trusted_owners,omitempty"`
 	TrustedLabels   []string            `json:"trusted_labels,omitempty"`
 	SharedLabels    []string            `json:"shared_labels,omitempty"`
@@ -95,6 +98,19 @@ type BackoffConfigState struct {
 	UnusedRuns  int     `json:"unused_runs"`
 	BaseMinutes float64 `json:"base_minutes"`
 	MaxMinutes  float64 `json:"max_minutes"`
+}
+
+// PruneConfigState holds the obsolete-run pruning settings.
+type PruneConfigState struct {
+	ClosedPRs          bool    `json:"closed_prs"`
+	DeletedBranches    bool    `json:"deleted_branches"`
+	SupersededBranches bool    `json:"superseded_branches"`
+	CheckSeconds       float64 `json:"check_seconds"`
+}
+
+// Enabled tells whether any pruning rule is active.
+func (p PruneConfigState) Enabled() bool {
+	return p.ClosedPRs || p.DeletedBranches || p.SupersededBranches
 }
 
 // HostState is a host's part of the state.
@@ -269,6 +285,7 @@ func (b *Broker) publish(now float64, waiting, unservable int, sources map[strin
 		Hosts:       map[string]HostState{},
 		Assignments: []AssignmentState{},
 		Counts:      maps.Clone(b.counts),
+		Pruned:      maps.Clone(b.prunedReasons),
 		Estimates:   map[string]int{},
 		JobsLearned: known,
 		Backoffs:    []BackoffState{},
@@ -370,6 +387,12 @@ func (b *Broker) publish(now float64, waiting, unservable int, sources map[strin
 			BaseMinutes: b.cfg.Backoff.BaseMinutes,
 			MaxMinutes:  b.cfg.Backoff.MaxMinutes,
 		},
+		Prune: PruneConfigState{
+			ClosedPRs:          b.cfg.Prune.ClosedPRs,
+			DeletedBranches:    b.cfg.Prune.DeletedBranches,
+			SupersededBranches: b.cfg.Prune.SupersededBranches,
+			CheckSeconds:       b.cfg.Prune.CheckSeconds,
+		},
 		TrustedOwners: slices.Sorted(maps.Keys(b.cfg.Trusted.Owners)),
 		TrustedLabels: slices.Clone(b.cfg.Trusted.Labels),
 		SharedLabels:  slices.Clone(b.cfg.Shared.Labels),
@@ -453,6 +476,12 @@ func (s State) Metrics() string {
 	metric("events_total", "counter", "Runners assigned, jobs learned or not, runners unused, failures, jobs backed off.")
 	for _, e := range slices.Sorted(maps.Keys(s.Counts)) {
 		fmt.Fprintf(&w, "forgejo_berth_events_total{event=%q} %d\n", e, s.Counts[e])
+	}
+	if len(s.Pruned) > 0 {
+		metric("pruned_runs_total", "counter", "Waiting workflow runs cancelled as already obsolete, by reason.")
+		for _, r := range slices.Sorted(maps.Keys(s.Pruned)) {
+			fmt.Fprintf(&w, "forgejo_berth_pruned_runs_total{reason=%q} %d\n", r, s.Pruned[r])
+		}
 	}
 	metric("estimates", "gauge", "Waiting jobs by where their memory estimate came from.")
 	for _, src := range estimateSources {
