@@ -534,6 +534,34 @@ Alerts worth having: no look for 5 minutes; a host unreachable for 10; more than
 runner's task line changed); a job backed off for hours (`forgejo_berth_backed_off_jobs`, the
 log's `backed off` line names it: a run stuck in Forgejo, or runners that cannot reach it).
 
+### Screenshots
+
+The status page of the broker run against the end-to-end tests' fake Forgejo and in-memory slots,
+after three rounds of invented jobs (two hosts, five slots, repositories of alice, bob, carol and
+dave).
+
+The hosts, their memory reserved and each slot's state, and below them the events since the
+start.
+
+![The Hosts tab: two hosts with memory reserved and their slots, and the event cards](docs/screenshots/hosts.png)
+
+The same in a browser that asks for a dark theme.
+
+![The Hosts tab in the dark theme](docs/screenshots/hosts-dark.png)
+
+The waiting jobs, each with its estimate, what its runner reserves and the last look's decision,
+with *Run now* and *Make room* for a signed-in user.
+
+![The Waiting jobs tab: three jobs with estimates, reserves and decisions](docs/screenshots/jobs.png)
+
+The runners out: each slot's scope and labels, the job it runs and what it reserves.
+
+![The Runners tab: four slots running jobs](docs/screenshots/runners.png)
+
+The runs learned last, their peak against what was reserved (`over` where it was more).
+
+![The Recently learned tab: finished runs with their peaks and reserves](docs/screenshots/learned.png)
+
 ## Security
 
 - The broker holds the admin and owner tokens; a CI host holds none. A runner's token lives in
