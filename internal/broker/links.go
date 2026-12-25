@@ -17,17 +17,23 @@ const (
 	linkRetry = 300.0
 )
 
-// ref names a job, with its page where it is known.
+// ref names a job, with its page and its run's ref where they are known.
 func (b *Broker) ref(j Job) JobRef {
-	return JobRef{ID: j.ID, RunID: j.RunID, Repo: j.Repo, Name: j.Name, URL: b.links[j.ID]}
+	return JobRef{ID: j.ID, RunID: j.RunID, Repo: j.Repo, Name: j.Name, URL: b.links[j.ID], Ref: b.refs[j.RunID]}
+}
+
+// RunReader is a Forge that tells a run's metadata (its ref, for the status page).
+type RunReader interface {
+	Run(ctx context.Context, repo string, id int64) (Run, bool, error)
 }
 
 // linkJobs finds the pages of the waiting jobs and of the runners' jobs, a run's jobs at a
-// time, and forgets those of the others. Only with a Forge that tells them; the status page
-// names a job without its page until then.
+// time, and their runs' refs, and forgets those of the others. Only with a Forge that tells
+// them; the status page names a job without its page or ref until then.
 func (b *Broker) linkJobs(ctx context.Context, jobs []Job, now float64) {
-	linker, ok := b.forge.(JobLinker)
-	if !ok {
+	linker, links := b.forge.(JobLinker)
+	reader, refs := b.forge.(RunReader)
+	if !links && !refs {
 		return
 	}
 	known := map[int64]Job{}
@@ -40,8 +46,23 @@ func (b *Broker) linkJobs(ctx context.Context, jobs []Job, now float64) {
 		}
 	}
 	runs := map[int64]string{}
+	knownRuns, unlinked := map[int64]bool{}, map[int64]bool{}
 	for _, j := range known {
-		if _, ok := b.links[j.ID]; !ok && j.RunID > 0 && j.Repo != "" {
+		knownRuns[j.RunID] = true
+		if j.RunID <= 0 || j.Repo == "" {
+			continue
+		}
+		// The prune's look at the run tells its ref already.
+		if r, ok := b.pruneRunCache[j.RunID]; ok {
+			if _, known := b.refs[j.RunID]; !known {
+				b.refs[j.RunID] = r.Ref
+			}
+		}
+		if _, linked := b.links[j.ID]; links && !linked {
+			unlinked[j.RunID] = true
+			runs[j.RunID] = j.Repo
+		}
+		if _, known := b.refs[j.RunID]; refs && !known {
 			runs[j.RunID] = j.Repo
 		}
 	}
@@ -55,18 +76,29 @@ func (b *Broker) linkJobs(ctx context.Context, jobs []Job, now float64) {
 		}
 		b.linkTried[run] = now
 		looked++
-		links, err := linker.JobLinks(ctx, runs[run], run)
+		if _, known := b.refs[run]; refs && !known {
+			if r, found, err := reader.Run(ctx, runs[run], run); err != nil {
+				b.log.Debug("the run's ref was not read", "repo", runs[run], "run", run, "error", err)
+			} else if found {
+				b.refs[run] = r.Ref
+			}
+		}
+		if !unlinked[run] {
+			continue
+		}
+		pages, err := linker.JobLinks(ctx, runs[run], run)
 		if err != nil {
 			b.log.Debug("the run's jobs' pages were not read", "repo", runs[run], "run", run, "error", err)
 			continue
 		}
-		for id, link := range links {
+		for id, link := range pages {
 			if _, ok := known[id]; ok {
 				b.links[id] = link
 			}
 		}
 	}
 	maps.DeleteFunc(b.links, func(id int64, _ string) bool { _, ok := known[id]; return !ok })
+	maps.DeleteFunc(b.refs, func(run int64, _ string) bool { return !knownRuns[run] })
 	maps.DeleteFunc(b.linkTried, func(run int64, t float64) bool { _, ok := runs[run]; return !ok && now-t >= linkRetry })
 }
 
@@ -87,19 +119,31 @@ func (b *Broker) watchRunning(seen []provider.Slot, now float64) {
 }
 
 // runningJob says what an assignment's runner runs: its task as Forgejo told it, the job
-// among its candidates of that name (for the job's own page), else the run's page.
+// among its candidates of that name (for the job's own page and its run's ref), else the
+// run's page and the task's ref.
 func (b *Broker) runningJob(a Assignment, s provider.Slot) *RunningState {
 	if s.State != provider.Running {
 		return nil
 	}
 	r := &RunningState{Task: s.RunningTask, Repo: s.RunningRepo, Since: int64(b.runningSince[a.ID])}
 	if t, ok := b.tasks[a.ID]; ok {
-		r.Name, r.Title, r.RunNumber, r.Status, r.URL = t.Name, t.Title, t.RunNumber, t.Status, t.URL
+		r.Name, r.Title, r.RunNumber, r.Status, r.URL, r.Ref = t.Name, t.Title, t.RunNumber, t.Status, t.URL, t.Ref
 		for _, j := range a.Candidates {
 			if j.Name == t.Name && j.Repo == s.RunningRepo && b.links[j.ID] != "" {
 				r.URL = b.links[j.ID]
 				break
 			}
+		}
+		// The run's ref the broker read is the full one, the task's may be a short name; only
+		// where the candidates of that name agree (runs of two refs have jobs of one name).
+		var refs []string
+		for _, j := range a.Candidates {
+			if ref := b.refs[j.RunID]; j.Name == t.Name && j.Repo == s.RunningRepo && ref != "" && !slices.Contains(refs, ref) {
+				refs = append(refs, ref)
+			}
+		}
+		if len(refs) == 1 && (r.Ref == "" || RefName(refs[0]) == RefName(r.Ref)) {
+			r.Ref = refs[0]
 		}
 	}
 	return r

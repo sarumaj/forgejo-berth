@@ -399,8 +399,8 @@ func (c *Client) TaskJob(ctx context.Context, task int64, candidates []broker.Jo
 }
 
 // TaskStatus tells how a task of the repository (owner/name) stands in Forgejo: its status
-// (running, success, failure, cancelled, ...), its job's name, its run's title, number and
-// page, and whether it is there at all. The repository's tasks come newest first: the pages
+// (running, success, failure, cancelled, ...), its job's name, its run's title, number,
+// ref and page, and whether it is there at all. The repository's tasks come newest first: the pages
 // are read until the task, or one older than it, shows. A task missing so is gone (its run
 // deleted); so is the repository, when Forgejo does not know it.
 func (c *Client) TaskStatus(ctx context.Context, repo string, task int64) (broker.Task, bool, error) {
@@ -424,7 +424,8 @@ func (c *Client) TaskStatus(ctx context.Context, repo string, task int64) (broke
 			id := number(r["id"])
 			if id == task {
 				return broker.Task{Status: text(r["status"]), Name: text(r["name"]),
-					Title: text(r["display_title"]), RunNumber: number(r["run_number"]), URL: web(r["url"])}, true, nil
+					Title: text(r["display_title"]), RunNumber: number(r["run_number"]), URL: web(r["url"]),
+					Ref: gitRef(text(r["head_branch"]))}, true, nil
 			}
 			if oldest == 0 || id < oldest {
 				oldest = id

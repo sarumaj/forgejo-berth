@@ -257,15 +257,30 @@ func serve(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 	}
 	interval := time.Duration(cfg.IntervalSeconds * float64(time.Second))
 	for {
+		looked := time.Now()
 		look(ctx, b, cfg, log)
+		done := time.Now()
 		select {
 		case <-ctx.Done():
 			log.Info("stopped")
 			return nil
 		case <-time.After(interval):
+		case <-b.Wake():
+			// A job asked to run now (or taken back): the next look soon, at most one each
+			// wakeGap however often people ask, never later than the interval's.
+			wait := min(max(time.Second, wakeGap-time.Since(looked)), interval-time.Since(done))
+			select {
+			case <-ctx.Done():
+				log.Info("stopped")
+				return nil
+			case <-time.After(wait):
+			}
 		}
 	}
 }
+
+// wakeGap is the least time between two looks when requests wake the loop.
+const wakeGap = 5 * time.Second
 
 // newProvider makes the configuration's provider, and what stops it: the docker and incus
 // providers run the slots' cycles in this process.

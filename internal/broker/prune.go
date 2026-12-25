@@ -26,7 +26,10 @@ type Run struct {
 	PRNumber int64
 	// Branch is the branch name for branch push runs (from refs/heads/<branch>); empty for tags
 	// and other events so tag releases are never mistaken for deleted branches.
-	Branch     string
+	Branch string
+	// Ref is the run's git ref (refs/heads/<branch>, refs/tags/<tag>, refs/pull/<n>/head),
+	// else Forgejo's short name of it where it does not tell which (see RefName).
+	Ref        string
 	CommitSHA  string
 	RefDeleted bool
 	Status     string

@@ -691,7 +691,13 @@ proxy that signs people in names the user (`user_header`, `users`). The requests
 `POST /run-now` and `/run-now/cancel` with `{"job": <id>, "make_room": <bool>}`; one another
 site's page could make is refused (`Sec-Fetch-Site`, `Origin`, a body that is not JSON). A
 shadow broker takes none. The events `run_now`, `made_room` and `rerun` record each, with who
-asked.
+asked. A request sent twice is taken as once: asking again for a marked job changes nothing
+(asking for make room then does), taking back a waiting job without a mark changes nothing. The
+state shows a mark at once (`run_now`, and `run_now_pending` until a look took it), not from the
+next look, and a change wakes the loop: the next look comes after a second, at most one each
+five seconds however often people ask, never later than the interval. The panel disables a job's
+buttons while its request is on its way, the one pressed saying so (`aria-busy`), also in a
+panel read meanwhile.
 
 ### Decisions
 
@@ -862,8 +868,9 @@ logs that it would.
   `backoffs` (each job counted: `job_id`, `run_id`, `repo`, `name`, `url`, `unused`,
   `backed_off`, `until`), `cycles`, the broker's own cycles as their metrics show them, `config`
   (active settings without tokens or file paths), `started` and `version`). A job (`id`, `run_id`,
-  `repo`, `name`) has its page (`url`) once
-  the broker found it (below). The same
+  `repo`, `name`) has its page (`url`) and its run's git ref (`ref`: `refs/heads/<branch>`,
+  `refs/tags/<tag>`, `refs/pull/<n>/head`, or Forgejo's short name where it does not tell which)
+  once the broker found them (below); so has a runner's running job and a run learned. The same
   document can be written to `state_file` atomically, for tools that read files, and the
   metrics to `metrics_file` (a node_exporter textfile collector's `.prom` file).
 - `GET /healthz`: 200 while the last look is younger than three intervals.
@@ -881,7 +888,13 @@ logs that it would.
   `--berth-surface`, `--berth-accent`, `--berth-on-accent`, `--berth-ok`, `--berth-warn`,
   `--berth-bad`, `--berth-radius`, and `--berth-font-size`): the page sets them for light and
   dark, an embedding page to its theme's; unset, each falls back to one that reads on either.
-  Repository names link to their Actions on `forgejo.web_url`, jobs to their pages. The event
+  Repository names link to their Actions on `forgejo.web_url`, jobs to their pages; beside each
+  job its ref, as people name it (`main`, `v1.0`, `#12`), linked to the branch, tag or pull
+  request (a short name alone is not linked). Each table has a ref filter (a row's `data-refs`,
+  for a runner its running job's or its candidates'), one for all tables, kept with the tab in
+  the hash (`#jobs?ref=main`, a link to share; a tab's hash without it clears it). Below 40rem the
+  rows are cards, each cell under its column's name (`data-label`); there and on a touch screen
+  the controls are at least 44px high. The event
   cards are buttons that open a `<dialog>` each with the events of their kind kept. The
   address's hash names a tab (`#hosts`, `#jobs`, `#runners`, `#learned`, `#config`), a runner
   (`#runner-<assignment>`, its row shown and marked) or a dialog (`#event-<name>`); choosing a tab
@@ -893,11 +906,14 @@ logs that it would.
   candidates whose pages it has not found (`GET /repos/{owner}/{repo}/actions/runs/{run}/jobs`,
   their `html_url` without its `/attempt/<n>`, which Forgejo sends on to the latest attempt), at
   most 10 runs a look, a run again after 5 minutes when it failed; pages of jobs neither waiting
-  nor a candidate are forgotten. A run learned keeps its job's page and its end in the history
-  (columns `url`, `ended`, added to an older database). What a runner runs comes from the look at
-  its task for [abandoning](#abandoning-a-job-gone-from-forgejo): the task's job name, run title,
-  number and page; the page is the job's where one of its candidates has that name, else the
-  run's.
+  nor a candidate are forgotten. The runs' refs the same way, once a run
+  (`GET /repos/{owner}/{repo}/actions/runs/{run}`: the `event_payload`'s `ref` for a branch or a
+  tag, `prettyref` for a pull request's `#<n>`, else `prettyref` as it is; a run the prune read
+  already is not read again). A run learned keeps its job's page, its end and its ref in the
+  history (columns `url`, `ended`, `ref`, added to an older database). What a runner runs comes
+  from the look at its task for [abandoning](#abandoning-a-job-gone-from-forgejo): the task's
+  job name, run title, number, ref (`head_branch`) and page; the page and the ref are the job's
+  where one of its candidates has that name, else the run's and the task's.
 
   The events: each counter's event is also kept, the last 200 of all kinds, with when, where
   (host and slot), what happened, the job and the details (an error, the peak against what was

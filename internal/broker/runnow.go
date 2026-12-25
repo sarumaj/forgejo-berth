@@ -76,7 +76,8 @@ type Rerunner interface {
 }
 
 // RunNow marks a waiting job to run now (with makeRoom: stopping running jobs if no host fits
-// it); by is who asked, for the events.
+// it); by is who asked, for the events. Asking again as before changes nothing (a request
+// sent twice); asking for make room then changes the mark. A change wakes the loop.
 func (b *Broker) RunNow(id int64, makeRoom bool, by string) error {
 	if b.shadow {
 		return ErrShadow
@@ -87,13 +88,18 @@ func (b *Broker) RunNow(id int64, makeRoom bool, by string) error {
 	if !ok {
 		return ErrNotWaiting
 	}
+	if m, ok := b.marks[id]; ok && m.MakeRoom == makeRoom {
+		return nil
+	}
 	m := Mark{Job: job, MakeRoom: makeRoom, By: by, Since: b.clock()}
 	b.marks[id] = m
 	b.keepRequest(markKey+strconv.FormatInt(id, 10), m)
+	b.wakeUp()
 	return nil
 }
 
 // CancelRunNow takes a job's mark back; a runner it got, or jobs stopped for it, stay so.
+// Taking back a waiting job that has no mark (a request sent twice) changes nothing.
 func (b *Broker) CancelRunNow(id int64, by string) error {
 	if b.shadow {
 		return ErrShadow
@@ -102,12 +108,27 @@ func (b *Broker) CancelRunNow(id int64, by string) error {
 	defer b.ctl.Unlock()
 	m, ok := b.marks[id]
 	if !ok {
+		if _, waiting := b.waitingNow[id]; waiting {
+			return nil
+		}
 		return ErrNotWaiting
 	}
 	delete(b.marks, id)
 	b.forgetRequest(markKey + strconv.FormatInt(id, 10))
 	b.cancelled = append(b.cancelled, cancelled{m, by})
+	b.wakeUp()
 	return nil
+}
+
+// Wake is where the loop learns of a request that wants a look before the interval is over:
+// a job marked to run now, or taken back. It holds one wake at most.
+func (b *Broker) Wake() <-chan struct{} { return b.wake }
+
+func (b *Broker) wakeUp() {
+	select {
+	case b.wake <- struct{}{}:
+	default:
+	}
 }
 
 // cancelled is a mark taken back, until the next look notes it.

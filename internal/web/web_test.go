@@ -153,10 +153,12 @@ func TestTheTablesSortAndSearch(t *testing.T) {
 		// The script finds the tables, and sorts their numbers by value, not by their text.
 		`<div class="berth-box" data-table="jobs">`, `<div class="berth-box" data-table="runners">`,
 		`<div class="berth-box" data-table="learned" data-flag-label="Only those over their reserve">`,
-		`<td class="berth-num" data-sort="200"><span data-elapsed=`, `<td class="berth-num" data-sort="3000">`,
-		`<td class="berth-num" data-sort="300">5 min</td>`, `<td class="berth-num" data-sort="4000">`,
+		`<td class="berth-num" data-label="Waited" data-sort="200"><span data-elapsed=`,
+		`<td class="berth-num" data-label="Estimate" data-sort="3000">`,
+		`<td class="berth-num" data-label="Took" data-sort="300">5 min</td>`,
+		`<td class="berth-num" data-label="Reserved" data-sort="4000">`,
 		// The runs over their reserve can be shown alone.
-		`<tr data-flag>`, "data-flag-label",
+		`<tr data-refs="" data-flag>`, "data-flag-label",
 		`querySelectorAll(".berth-box[data-table]")`, "localStorage",
 	} {
 		if !strings.Contains(body, want) {
@@ -199,7 +201,7 @@ func TestThePageShowsWhatTheBrokerFound(t *testing.T) {
 		"forgejo-berth v1.2.3, started <span data-ago=",
 		// The slot's cycle, and the runner's job with its page.
 		`12 jobs, last reset 40 s`, `<span class="berth-badge berth-warn">2 failed in a row</span>`,
-		`<tr data-runner="x">`, `<span class="berth-badge berth-accent">running</span>`,
+		`<tr data-runner="x" data-refs="">`, `<span class="berth-badge berth-accent">running</span>`,
 		`<a href="https://forgejo.example.org/alice/app/actions/runs/56/jobs/0">build</a>`, "fix: &lt;it&gt; #56",
 		`for <span data-elapsed=`, ">5 min</span>",
 		// The waiting job's page, its back-off, the estimates.
@@ -207,7 +209,7 @@ func TestThePageShowsWhatTheBrokerFound(t *testing.T) {
 		"3 of its runners in a row went unused; tried again <span data-until=",
 		"Estimates: 1 from the job&#39;s runs, 2 unknown (a host alone each).",
 		// A run's end; a page that is no web address is not linked.
-		`<span class="berth-badge berth-bad">failure</span>`, "alice/app</a> · build</td>",
+		`<span class="berth-badge berth-bad">failure</span>`, "alice/app</a> · build </td>",
 		// The event cards open dialogs that list their events.
 		`<button type="button" class="berth-event" data-event="learned" aria-haspopup="dialog">`,
 		"1 in the last hour · 1 in the last day", `<dialog data-event="learned" aria-labelledby="berth-dialog-learned">`,

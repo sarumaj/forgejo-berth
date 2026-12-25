@@ -82,11 +82,12 @@ type Task struct {
 	// Status is running, success, failure, cancelled, ...; "" when not known.
 	Status string
 	// Name is its job's name, Title its run's title, RunNumber the run's number in its
-	// repository and URL the run's page.
+	// repository, URL the run's page and Ref its git ref (see Run.Ref).
 	Name      string
 	Title     string
 	RunNumber int64
 	URL       string
+	Ref       string
 }
 
 // TaskChecker is a Forge that tells how a running task stands: its status, its job and run,
@@ -147,6 +148,8 @@ type Broker struct {
 	// links are the jobs' pages, by job id; linkTried when each run's were last read.
 	links     map[int64]string
 	linkTried map[int64]float64
+	// refs are the runs' git refs, by run id (see Run.Ref): "" for a run read without one.
+	refs map[int64]string
 	// tasks are what the runners run as Forgejo told it, runningSince since when they run,
 	// by assignment.
 	tasks        map[string]Task
@@ -160,6 +163,8 @@ type Broker struct {
 	waitingNow map[int64]Job
 	cancelled  []cancelled
 	stopped    map[string]*Stopped
+	// wake asks the loop for a look before its interval is over (see Wake).
+	wake chan struct{}
 	// pruneChecked tracks when each waiting run was last checked for obsolescence,
 	// pruneRunCache caches its immutable metadata while it waits, pruneShadow deduplicates
 	// shadow-mode logs, and prunedReasons counts cancellations by reason.
@@ -210,6 +215,8 @@ func New(cfg *config.Config, o Options) (*Broker, error) {
 		times:         map[string][]float64{},
 		version:       o.Version,
 		links:         map[int64]string{},
+		refs:          map[int64]string{},
+		wake:          make(chan struct{}, 1),
 		linkTried:     map[int64]float64{},
 		tasks:         map[string]Task{},
 		runningSince:  map[string]float64{},
@@ -542,6 +549,7 @@ func (b *Broker) settle(ctx context.Context, s provider.Slot, now float64) {
 		Repo: job.Repo, Name: job.Name, Family: job.Family(), At: now,
 		PeakMiB: s.PeakMiB, ReservedMiB: reserved, Seconds: s.Seconds, Host: s.Host,
 		CPUCores: s.CPUCores, CPUPressure: s.CPUPressure, URL: b.links[job.ID], Ended: end,
+		Ref: b.refs[job.RunID],
 	})
 	if err != nil {
 		b.log.Error("not recorded", append(where, "error", err)...)
@@ -682,7 +690,7 @@ func (b *Broker) abandonGone(ctx context.Context, seen []provider.Slot, now floa
 		b.abandoned[id] = true
 		e := Event{Host: s.Host, Container: s.Container, Message: "its job was abandoned: " + why,
 			Detail: fmt.Sprintf("task %d", s.RunningTask)}
-		e.Job = &JobRef{Repo: s.RunningRepo, Name: task.Name, URL: task.URL}
+		e.Job = &JobRef{Repo: s.RunningRepo, Name: task.Name, URL: task.URL, Ref: task.Ref}
 		if e.Job.Name == "" {
 			e.Job.Name = fmt.Sprintf("task %d", s.RunningTask)
 		}

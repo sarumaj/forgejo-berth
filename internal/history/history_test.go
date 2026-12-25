@@ -239,7 +239,8 @@ func TestAnOlderDatabaseGetsTheNewColumns(t *testing.T) {
 	if _, _, found, err := ro.EstimateCores("a/b", "x", "x", 0, 5); err != nil || found {
 		t.Fatalf("a read-only older database: %v %v", found, err)
 	}
-	if runs, err := ro.Recent(5); err != nil || len(runs) != 1 || runs[0].URL != "" || runs[0].Ended != "" {
+	if runs, err := ro.Recent(5); err != nil || len(runs) != 1 || runs[0].URL != "" || runs[0].Ended != "" ||
+		runs[0].Ref != "" {
 		t.Fatalf("a read-only older database's recent runs: %+v %v", runs, err)
 	}
 	if peak, _, found, _ := ro.Estimate("a/b", "x", "x", 0, 5); !found || peak != 100 {
@@ -256,10 +257,10 @@ func TestAnOlderDatabaseGetsTheNewColumns(t *testing.T) {
 		t.Fatal("the migrated database does not keep CPU figures")
 	}
 	record(t, h, Run{Repo: "a/b", Name: "y", Family: "y", At: 3, PeakMiB: 1, URL: "https://f.example/a/b/actions/runs/7/jobs/0",
-		Ended: "failure"})
+		Ended: "failure", Ref: "refs/heads/main"})
 	runs, err := h.Recent(5)
 	if err != nil || len(runs) != 3 || runs[0].URL != "https://f.example/a/b/actions/runs/7/jobs/0" ||
-		runs[0].Ended != "failure" || runs[2].URL != "" {
+		runs[0].Ended != "failure" || runs[0].Ref != "refs/heads/main" || runs[2].URL != "" || runs[1].Ref != "" {
 		t.Fatalf("the migrated database's runs: %+v %v", runs, err)
 	}
 }

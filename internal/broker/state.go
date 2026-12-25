@@ -3,6 +3,7 @@
 package broker
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"math"
@@ -172,17 +173,37 @@ type RunningState struct {
 	RunNumber int64  `json:"run_number,omitempty"`
 	Status    string `json:"status,omitempty"`
 	URL       string `json:"url,omitempty"`
+	// Ref is its run's git ref (see Run.Ref).
+	Ref string `json:"ref,omitempty"`
 	// Since is when the broker first saw it run (Unix seconds).
 	Since int64 `json:"since"`
 }
 
-// JobRef names a job, and its page in Forgejo once the broker found it.
+// JobRef names a job, and its page in Forgejo and its run's git ref (see Run.Ref) once the
+// broker found them.
 type JobRef struct {
 	ID    int64  `json:"id"`
 	RunID int64  `json:"run_id"`
 	Repo  string `json:"repo"`
 	Name  string `json:"name"`
 	URL   string `json:"url,omitempty"`
+	Ref   string `json:"ref,omitempty"`
+}
+
+// RefName is how people name a git ref: a branch's or a tag's name, a pull request's "#12";
+// a ref of another kind (or a short name already) as it is.
+func RefName(ref string) string {
+	if n, ok := strings.CutPrefix(ref, "refs/pull/"); ok {
+		if n, ok := strings.CutSuffix(n, "/head"); ok && n != "" {
+			return "#" + n
+		}
+	}
+	for _, prefix := range []string{"refs/heads/", "refs/tags/"} {
+		if n, ok := strings.CutPrefix(ref, prefix); ok && n != "" {
+			return n
+		}
+	}
+	return ref
 }
 
 // maxCandidates are the candidates an assignment's state names.
@@ -206,10 +227,12 @@ type JobState struct {
 	StarveIn       float64           `json:"starve_in_seconds,omitempty"`
 	// RunNow is set for a job someone asked to run now (by RunNowBy), MakeRoom when running
 	// jobs may be stopped for it; Stop are the runners stopped for it at this look.
-	RunNow   bool     `json:"run_now,omitempty"`
-	MakeRoom bool     `json:"make_room,omitempty"`
-	RunNowBy string   `json:"run_now_by,omitempty"`
-	Stop     []string `json:"stop,omitempty"`
+	// RunNowPending is a mark the broker's next look takes (asked since this one).
+	RunNow        bool     `json:"run_now,omitempty"`
+	MakeRoom      bool     `json:"make_room,omitempty"`
+	RunNowBy      string   `json:"run_now_by,omitempty"`
+	RunNowPending bool     `json:"run_now_pending,omitempty"`
+	Stop          []string `json:"stop,omitempty"`
 }
 
 // StoppedState is a runner stopped to make room, until its slot is resumed and its job runs
@@ -240,6 +263,8 @@ type RunState struct {
 	// before they were kept.
 	URL   string `json:"url,omitempty"`
 	Ended string `json:"ended,omitempty"`
+	// Ref is its run's git ref (see Run.Ref); "" for runs learned before they were kept.
+	Ref string `json:"ref,omitempty"`
 }
 
 // recentRuns are the runs the state shows.
@@ -295,9 +320,11 @@ func (b *Broker) publish(now float64, waiting, unservable int, sources map[strin
 	}
 	for i := len(b.events) - 1; i >= 0; i-- {
 		e := b.events[i]
-		if e.Job != nil && e.Job.URL == "" && b.links[e.Job.ID] != "" && e.Job.ID != 0 {
+		if e.Job != nil && ((e.Job.URL == "" && b.links[e.Job.ID] != "" && e.Job.ID != 0) ||
+			(e.Job.Ref == "" && b.refs[e.Job.RunID] != "" && e.Job.RunID != 0)) {
 			j := *e.Job
-			j.URL = b.links[j.ID]
+			j.URL = cmp.Or(j.URL, b.links[j.ID])
+			j.Ref = cmp.Or(j.Ref, b.refs[j.RunID])
 			e.Job = &j
 		}
 		s.Events = append(s.Events, e)
@@ -409,7 +436,7 @@ func (b *Broker) publish(now float64, waiting, unservable int, sources map[strin
 			EstimateMiB: e.peakMiB, EstimateSource: e.source, Outcome: d.Outcome, Reason: d.Reason,
 			Host: d.Host, Container: d.Container, ReserveMiB: d.ReserveMiB, Exclusive: d.Exclusive,
 			Cores: d.Cores, Hosts: d.Hosts, StarveIn: math.Round(d.StarveIn),
-			RunNow: marked, MakeRoom: m.MakeRoom, RunNowBy: m.By, Stop: d.Stop,
+			RunNow: marked, MakeRoom: m.MakeRoom, RunNowBy: m.By, RunNowPending: marked && !m.Noted, Stop: d.Stop,
 		})
 	}
 	s.Stopped = []StoppedState{}
@@ -431,7 +458,7 @@ func (b *Broker) publish(now float64, waiting, unservable int, sources map[strin
 	for _, r := range runs {
 		s.Recent = append(s.Recent, RunState{Repo: r.Repo, Name: r.Name, Host: r.Host, At: int64(r.At),
 			Seconds: math.Round(r.Seconds), PeakMiB: r.PeakMiB, ReservedMiB: r.ReservedMiB, CPUCores: r.CPUCores,
-			URL: r.URL, Ended: r.Ended})
+			URL: r.URL, Ended: r.Ended, Ref: r.Ref})
 	}
 	b.mu.Lock()
 	b.state = s
@@ -439,10 +466,25 @@ func (b *Broker) publish(now float64, waiting, unservable int, sources map[strin
 }
 
 // Snapshot returns the state of the last look.
+//
+// The waiting jobs' marks are the ones of now, not of the last look: a job asked to run now
+// (or taken back) shows so at once, the next look taking it.
 func (b *Broker) Snapshot() State {
+	// Both at once, so that a mark taken back and the look that noted it are not mixed (ctl
+	// before mu; nothing takes them the other way round).
+	b.ctl.Lock()
 	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.state
+	marks := maps.Clone(b.marks)
+	s := b.state
+	b.mu.Unlock()
+	b.ctl.Unlock()
+	s.Jobs = slices.Clone(s.Jobs)
+	for i, j := range s.Jobs {
+		m, marked := marks[j.ID]
+		j.RunNow, j.MakeRoom, j.RunNowBy, j.RunNowPending = marked, m.MakeRoom, m.By, marked && !m.Noted
+		s.Jobs[i] = j
+	}
+	return s
 }
 
 // Healthy tells whether the last look is younger than three intervals.

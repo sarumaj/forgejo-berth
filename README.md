@@ -443,6 +443,8 @@ repository takes it; when no host fits it, it holds one at once and nothing new 
 until it fits. With *Make room* (`--make-room`), running jobs on that host are stopped, the
 youngest first, until it fits: they end as failures, and the broker runs them again in Forgejo
 once their slots are reset; they start from their beginning, as a running job cannot be paused.
+The status page shows the mark at once and the broker looks again within seconds; while a
+request is on its way its job's buttons are disabled, and a request sent twice counts once.
 
 An older job of the same repository and labels can still take the runner (Forgejo hands out
 jobs oldest first); Forgejo's *Prioritize run* on the run puts it ahead there. Forgejo's
@@ -492,20 +494,22 @@ address (default `run-now` beside the panel), with its own sign-in.
   learned with how they ended and their peak against what was reserved (a filter shows those over
   it alone), and the broker's active configuration (estimation margins and windows, CPU admission,
   scheduling timeouts, back-off, provider and labels, without tokens or paths). Jobs link to their
-  pages in Forgejo. Above them: when the next look comes, the
+  pages in Forgejo, and each shows the ref its run is of (branch, tag or pull request), linked to
+  it. Above them: when the next look comes, the
   version and since when the broker runs; below them, the events since the start as cards (each
   event's name, coloured by its kind, what it counts, its count, and those of the last hour and
   day; the ones still at none dimmed). A card opens a dialog with the last events of its kind:
   when, where, what happened, the job and the details (an error, the figures). Each table has a
   search (every word, in any column), headers that sort it (ascending, descending, then the
-  broker's order again) and pages of 10, 25, 50 or 100 rows or all of them, a choice the browser
-  remembers per table. The address's hash names a tab (`#hosts`, `#jobs`, `#runners`, `#learned`,
-  `#config`), a runner (`#runner-<assignment>`) or an event's dialog (`#event-<name>`), for
-  links. The tabs are CSS alone; a small inline script runs the tables and the dialogs, follows
-  the hash, counts the times each second and reads the panel again after each look (not while a
-  dialog is open), keeping the tab, the tables' search, filter, order and page, and the details
-  open. Without JavaScript the tables show every row, the cards open nothing and the page
-  reloads itself each interval.
+  broker's order again), a ref filter (one for all the tables) and pages of 10, 25, 50 or 100 rows
+  or all of them, a choice the browser remembers per table. On a phone the rows are cards. The
+  address's hash names a tab (`#hosts`, `#jobs`, `#runners`, `#learned`, `#config`; with the ref
+  filter `#jobs?ref=main`), a runner (`#runner-<assignment>`) or an event's dialog
+  (`#event-<name>`), for links. The tabs are CSS alone; a small inline script runs the tables and
+  the dialogs, follows the hash, counts the times each second and reads the panel again after
+  each look (not while a dialog is open), keeping the tab, the tables' search, filters, order and
+  page, and the details open. Without JavaScript the tables show every row, the cards open
+  nothing and the page reloads itself each interval.
 - `GET /panel`: the page's body alone, for another page to embed (for example Forgejo's own,
   through its custom templates). Its colours are CSS custom properties the embedding page may set
   to its theme's: `--berth-bg` (the dialogs' background), `--berth-fg`, `--berth-muted`,

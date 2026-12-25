@@ -36,6 +36,9 @@ var cpuColumns = []string{"cpu_cores", "cpu_pressure"}
 // run without them (NULL) has neither.
 var runColumns = []string{"url", "ended"}
 
+// refColumns are added to a database made before forgejo-berth kept a run's git ref.
+var refColumns = []string{"ref"}
+
 // ErrReadOnly is returned by the writes of a history opened read-only.
 var ErrReadOnly = errors.New("the history is read-only")
 
@@ -45,9 +48,11 @@ type History struct {
 	db       *sql.DB
 	readOnly bool
 	// cpu tells whether the runs table has the CPU columns, run whether it has the run's
-	// link and end (a read-only older database may lack them).
+	// link and end, ref whether it has the run's git ref (a read-only older database may
+	// lack them).
 	cpu bool
 	run bool
+	ref bool
 }
 
 // Run is one finished job.
@@ -67,6 +72,8 @@ type Run struct {
 	// not known.
 	URL   string
 	Ended string
+	// Ref is its run's git ref (refs/heads/main, refs/pull/12/head, ...); "" when not known.
+	Ref string
 }
 
 // Open opens (and creates) the database at path; readOnly opens an existing one for reading
@@ -96,6 +103,9 @@ func Open(path string, readOnly bool) (*History, error) {
 	}
 	if h.cpu, err = h.addColumns(columns, cpuColumns, "REAL"); err == nil {
 		h.run, err = h.addColumns(columns, runColumns, "TEXT")
+	}
+	if err == nil {
+		h.ref, err = h.addColumns(columns, refColumns, "TEXT")
 	}
 	if err != nil {
 		_ = db.Close()
@@ -165,7 +175,7 @@ func (h *History) Record(r Run) error {
 	if h.readOnly {
 		return ErrReadOnly
 	}
-	var cores, pressure, link, ended any
+	var cores, pressure, link, ended, ref any
 	if r.CPUCores > 0 {
 		cores, pressure = r.CPUCores, r.CPUPressure
 	}
@@ -175,9 +185,12 @@ func (h *History) Record(r Run) error {
 	if r.Ended != "" {
 		ended = r.Ended
 	}
+	if r.Ref != "" {
+		ref = r.Ref
+	}
 	_, err := h.db.Exec("INSERT INTO runs (repo, name, family, at, peak_mib, reserved_mib, seconds, host,"+
-		" cpu_cores, cpu_pressure, url, ended) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-		r.Repo, r.Name, r.Family, r.At, r.PeakMiB, r.ReservedMiB, r.Seconds, r.Host, cores, pressure, link, ended)
+		" cpu_cores, cpu_pressure, url, ended, ref) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		r.Repo, r.Name, r.Family, r.At, r.PeakMiB, r.ReservedMiB, r.Seconds, r.Host, cores, pressure, link, ended, ref)
 	return err
 }
 
@@ -257,8 +270,12 @@ func (h *History) Recent(limit int) ([]Run, error) {
 	if h.run {
 		run = "COALESCE(url, ''), COALESCE(ended, '')"
 	}
+	ref := "''"
+	if h.ref {
+		ref = "COALESCE(ref, '')"
+	}
 	rows, err := h.db.Query("SELECT repo, name, family, at, peak_mib, reserved_mib, seconds, host, "+cpu+
-		", "+run+" FROM runs ORDER BY at DESC LIMIT ?", limit)
+		", "+run+", "+ref+" FROM runs ORDER BY at DESC LIMIT ?", limit)
 	if err != nil {
 		return nil, err
 	}
@@ -267,7 +284,7 @@ func (h *History) Recent(limit int) ([]Run, error) {
 	for rows.Next() {
 		var r Run
 		if err := rows.Scan(&r.Repo, &r.Name, &r.Family, &r.At, &r.PeakMiB, &r.ReservedMiB, &r.Seconds, &r.Host,
-			&r.CPUCores, &r.CPUPressure, &r.URL, &r.Ended); err != nil {
+			&r.CPUCores, &r.CPUPressure, &r.URL, &r.Ended, &r.Ref); err != nil {
 			return nil, err
 		}
 		runs = append(runs, r)
