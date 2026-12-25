@@ -4,7 +4,15 @@ All notable changes to this project are documented in this file. The release bot
 writes each version's section from the commits (Conventional Commits) and the hand-written
 Unreleased section.
 
+<!-- markdownlint-disable MD013 -->
+
 ## Unreleased
+
+## 0.13.0 - 2026-12-25
+
+### Added
+
+- run now reacts at once, jobs show and filter by their ref
 
 ## 0.12.0 - 2026-12-07
 
