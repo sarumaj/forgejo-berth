@@ -47,6 +47,9 @@ var pages = template.Must(template.New("").Funcs(template.FuncMap{
 	"refresh":      func(interval float64) int { return max(5, int(math.Ceil(interval))) },
 	"repoLink":     repoLink,
 	"jobLink":      jobLink,
+	"refLink":      refLink,
+	"refName":      broker.RefName,
+	"runnerRefs":   runnerRefs,
 	"slotName":     slotName,
 	"endClass":     endClass,
 	"slotClass":    slotClass,
@@ -310,6 +313,61 @@ func jobLink(name, link string) template.HTML {
 		return template.HTML(text) //nolint:gosec // escaped above
 	}
 	return template.HTML(`<a href="` + html.EscapeString(link) + `">` + text + `</a>`) //nolint:gosec // escaped above
+}
+
+// refLink names a job's git ref (see broker.Run.Ref) as a chip, linked to the branch, the
+// tag or the pull request on the instance (base) where the ref tells which it is; nothing
+// for no ref.
+func refLink(base, repo, ref string) template.HTML {
+	if ref == "" {
+		return ""
+	}
+	name := broker.RefName(ref)
+	kind, path := "ref", ""
+	switch {
+	case strings.HasPrefix(ref, "refs/heads/"):
+		kind, path = "branch", "/src/branch/"+escapePath(name)
+	case strings.HasPrefix(ref, "refs/tags/"):
+		kind, path = "tag", "/src/tag/"+escapePath(name)
+	case strings.HasPrefix(ref, "refs/pull/") && name != ref:
+		kind, path = "pull request", "/pulls/"+url.PathEscape(strings.TrimPrefix(name, "#"))
+	}
+	attrs := ` class="berth-ref" title="` + html.EscapeString(kind+" "+name) + `"`
+	text := html.EscapeString(name)
+	owner, repoName, ok := strings.Cut(repo, "/")
+	if path == "" || !ok || owner == "" || repoName == "" || !strings.HasPrefix(base, "http") {
+		return template.HTML(`<span` + attrs + `>` + text + `</span>`) //nolint:gosec // escaped above
+	}
+	href := base + "/" + url.PathEscape(owner) + "/" + url.PathEscape(repoName) + path
+	return template.HTML(`<a` + attrs + ` href="` + html.EscapeString(href) + `">` + text + `</a>`) //nolint:gosec // escaped above
+}
+
+// escapePath escapes each part of a slash-separated name (a branch's feat/x) for a URL path.
+func escapePath(name string) string {
+	parts := strings.Split(name, "/")
+	for i, p := range parts {
+		parts[i] = url.PathEscape(p)
+	}
+	return strings.Join(parts, "/")
+}
+
+// runnerRefs are the ref names (see broker.RefName) a runner's row is about, for the ref
+// filter: its running job's, else its candidates', space-separated (a git ref has no space).
+func runnerRefs(a broker.AssignmentState) string {
+	var names []string
+	add := func(ref string) {
+		if n := broker.RefName(ref); n != "" && !slices.Contains(names, n) {
+			names = append(names, n)
+		}
+	}
+	if a.Running != nil {
+		add(a.Running.Ref)
+	} else {
+		for _, j := range a.Candidates {
+			add(j.Ref)
+		}
+	}
+	return strings.Join(names, " ")
 }
 
 // slotName says what a runner's slot does, as people read it.

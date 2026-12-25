@@ -74,6 +74,10 @@ func (c *Client) Run(ctx context.Context, repo string, id int64) (broker.Run, bo
 	if b, ok := strings.CutPrefix(payload.Ref, "refs/heads/"); ok {
 		branch = b
 	}
+	ref := gitRef(r.PrettyRef)
+	if strings.HasPrefix(payload.Ref, "refs/heads/") || strings.HasPrefix(payload.Ref, "refs/tags/") {
+		ref = payload.Ref
+	}
 	var prNumber int64
 	if raw, ok := strings.CutPrefix(r.PrettyRef, "#"); ok {
 		if n, err := strconv.ParseInt(raw, 10, 64); err == nil && n > 0 {
@@ -93,11 +97,24 @@ func (c *Client) Run(ctx context.Context, repo string, id int64) (broker.Run, bo
 		Event:      ev,
 		PRNumber:   prNumber,
 		Branch:     branch,
+		Ref:        ref,
 		CommitSHA:  r.CommitSHA,
 		RefDeleted: r.RefDeleted,
 		Status:     r.Status,
 		URL:        web(r.HTMLURL),
 	}, true, nil
+}
+
+// gitRef is the git ref of Forgejo's short name of a run's ref (prettyref, a task's
+// head_branch): a pull request's "#12" is refs/pull/12/head; a branch's or a tag's name is
+// kept as it is, as the name alone does not tell which it is.
+func gitRef(pretty string) string {
+	if raw, ok := strings.CutPrefix(pretty, "#"); ok {
+		if n, err := strconv.ParseInt(raw, 10, 64); err == nil && n > 0 {
+			return fmt.Sprintf("refs/pull/%d/head", n)
+		}
+	}
+	return pretty
 }
 
 // PullRequest returns a pull request's state and head commit. A 404 is found=false, nil.

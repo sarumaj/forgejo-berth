@@ -175,7 +175,7 @@ func tasks(ids []int64, status map[int64]string) func(http.ResponseWriter, *http
 				s = "success"
 			}
 			list = append(list, map[string]any{"id": ids[i], "status": s, "name": "test", "display_title": "fix: it",
-				"run_number": 3, "url": "https://forgejo.example.org/alice/app/actions/runs/3"})
+				"run_number": 3, "url": "https://forgejo.example.org/alice/app/actions/runs/3", "head_branch": "#7"})
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"workflow_runs": list, "total_count": len(ids)})
 	}
@@ -211,7 +211,7 @@ func TestTaskStatus(t *testing.T) {
 				len(*seen), tc.status, tc.found, tc.pages)
 		}
 		if found && (task.Name != "test" || task.Title != "fix: it" || task.RunNumber != 3 ||
-			task.URL != "https://forgejo.example.org/alice/app/actions/runs/3") {
+			task.URL != "https://forgejo.example.org/alice/app/actions/runs/3" || task.Ref != "refs/pull/7/head") {
 			t.Errorf("task %d: %+v", tc.task, task)
 		}
 	}

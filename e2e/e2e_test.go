@@ -157,6 +157,12 @@ func (f *forge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		reply(map[string]any{"workflow_runs": list})
+	case r.Method == http.MethodGet && strings.HasPrefix(path, "/repos/") && strings.Contains(path, "/actions/runs/") &&
+		!strings.HasSuffix(path, "/jobs") && token == adminToken:
+		// A run: every run is of main, pushed.
+		id, _ := strconv.ParseInt(path[strings.LastIndex(path, "/")+1:], 10, 64)
+		reply(map[string]any{"id": id, "event": "push", "prettyref": "main", "status": "waiting",
+			"event_payload": `{"ref":"refs/heads/main"}`})
 	case r.Method == http.MethodGet && strings.HasPrefix(path, "/repos/") && strings.HasSuffix(path, "/jobs") && token == adminToken:
 		parts := strings.Split(path, "/")
 		run, _ := strconv.ParseInt(parts[len(parts)-2], 10, 64)
@@ -467,5 +473,9 @@ hosts: [{name: ci-1, address: ci-1.example.org, memory_mib: 8000}]
 	state, _ := json.Marshal(b.Snapshot())
 	if strings.Contains(string(state), "token") {
 		t.Fatalf("the state holds a token: %s", state)
+	}
+	// The runs learned keep their run's ref, read from Forgejo.
+	if r := b.Snapshot().Recent; len(r) != 4 || r[0].Ref != "refs/heads/main" {
+		t.Fatalf("recent %+v", r)
 	}
 }

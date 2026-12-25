@@ -159,7 +159,8 @@ func TestRunNowIsKeptOverARestartAndCanBeTakenBack(t *testing.T) {
 	if err := again.CancelRunNow(8, "dawid"); err != nil {
 		t.Fatal(err)
 	}
-	if err := again.CancelRunNow(8, "dawid"); !errors.Is(err, ErrNotWaiting) {
+	// A request sent twice is taken as once.
+	if err := again.CancelRunNow(8, "dawid"); err != nil {
 		t.Fatalf("taken back twice: %v", err)
 	}
 	if err := again.Tick(context.Background()); err != nil {

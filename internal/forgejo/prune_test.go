@@ -50,6 +50,9 @@ func TestClientRunParsesBranchTagAndPR(t *testing.T) {
 				"status":        "waiting",
 				"event_payload": `{"number":396}`,
 			})
+		case "/api/v1/repos/alice/app/actions/runs/103":
+			// A scheduled run's payload names no ref: the short name is kept.
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 103, "event": "schedule", "prettyref": "main"})
 		default:
 			http.NotFound(w, r)
 		}
@@ -59,16 +62,21 @@ func TestClientRunParsesBranchTagAndPR(t *testing.T) {
 	c := New(srv.URL, "admin-tok", nil, srv.Client())
 	ctx := context.Background()
 
+	if run, found, err := c.Run(ctx, "alice/app", 103); err != nil || !found || run.Ref != "main" {
+		t.Fatalf("scheduled run: %+v found=%v err=%v", run, found, err)
+	}
 	branchRun, found, err := c.Run(ctx, "alice/app", 100)
-	if err != nil || !found || branchRun.Event != "push" || branchRun.Branch != "renovate/all-patch" || branchRun.WorkflowID != "ci.yml" {
+	if err != nil || !found || branchRun.Event != "push" || branchRun.Branch != "renovate/all-patch" || branchRun.WorkflowID != "ci.yml" ||
+		branchRun.Ref != "refs/heads/renovate/all-patch" {
 		t.Fatalf("branch run: %+v found=%v err=%v", branchRun, found, err)
 	}
 	tagRun, found, err := c.Run(ctx, "alice/app", 101)
-	if err != nil || !found || tagRun.Event != "push" || tagRun.Branch != "" {
+	if err != nil || !found || tagRun.Event != "push" || tagRun.Branch != "" || tagRun.Ref != "refs/tags/v0.7.2" {
 		t.Fatalf("tag run must have empty Branch: %+v found=%v err=%v", tagRun, found, err)
 	}
 	prRun, found, err := c.Run(ctx, "alice/app", 102)
-	if err != nil || !found || prRun.Event != "pull_request" || prRun.PRNumber != 396 || prRun.CommitSHA != "789aaa" {
+	if err != nil || !found || prRun.Event != "pull_request" || prRun.PRNumber != 396 || prRun.CommitSHA != "789aaa" ||
+		prRun.Ref != "refs/pull/396/head" {
 		t.Fatalf("pr run: %+v found=%v err=%v", prRun, found, err)
 	}
 	_, found, err = c.Run(ctx, "alice/app", 999)
