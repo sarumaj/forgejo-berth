@@ -890,9 +890,10 @@ logs that it would.
   dark, an embedding page to its theme's; unset, each falls back to one that reads on either.
   Repository names link to their Actions on `forgejo.web_url`, jobs to their pages; beside each
   job its ref, as people name it (`main`, `v1.0`, `#12`), linked to the branch, tag or pull
-  request (a short name alone is not linked). Each table has a ref filter (a row's `data-refs`,
-  for a runner its running job's or its candidates'), one for all tables, kept with the tab in
-  the hash (`#jobs?ref=main`, a link to share; a tab's hash without it clears it). Below 40rem the
+  request (a short name alone is not linked); a table's search matches it, as any text of a row
+  (a runner's row shows its running job's ref or its candidates'). A hash with a ref
+  (`#jobs?ref=main`, a link to share) puts it into the search of the tab's tables (all tables
+  without a tab); showing a runner's row clears its table's search. Below 40rem the
   rows are cards, each cell under its column's name (`data-label`); there and on a touch screen
   the controls are at least 44px high. The event
   cards are buttons that open a `<dialog>` each with the events of their kind kept. The

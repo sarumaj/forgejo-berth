@@ -74,7 +74,7 @@ background:none;color:var(--b-fg)}
 .berth .berth-tools{display:flex;flex-wrap:wrap;gap:.5rem 1rem;align-items:center;justify-content:space-between;margin-bottom:.75rem}
 .berth .berth-tools input,.berth .berth-tools select{font:inherit;color:var(--b-fg);background:var(--b-surface);
 border:1px solid var(--b-border);border-radius:var(--b-radius);padding:.25rem .5rem}
-.berth .berth-tools input{flex:1 1 14rem;max-width:24rem}
+.berth .berth-tools input[type=search]{flex:1 1 14rem;min-width:0}
 .berth .berth-tools input:focus-visible,.berth .berth-tools select:focus-visible,.berth .berth-sort:focus-visible,
 .berth .berth-pager button:focus-visible{outline:2px solid var(--b-accent);outline-offset:1px}
 .berth .berth-tools label{display:inline-flex;gap:.5rem;align-items:center;color:var(--b-muted);white-space:nowrap}
@@ -148,7 +148,7 @@ column's name; there and on any touch screen what is touched is at least 44px hi
 .berth tbody td{border:0;padding:.25rem 0}
 .berth tbody td.berth-num{text-align:left;white-space:normal}
 .berth tbody td[data-label]::before{content:attr(data-label);display:block;font-size:.8em;font-weight:600;color:var(--b-muted)}
-.berth .berth-tools input{max-width:none}
+.berth .berth-tools input[type=search]{flex-basis:100%}
 }
 @media (max-width:40rem),(pointer:coarse){
 .berth .berth-act,.berth .berth-pager button,.berth .berth-tools input,.berth .berth-tools select,
@@ -218,7 +218,7 @@ column's name; there and on any touch screen what is touched is at least 44px hi
     <thead><tr><th>Job</th><th class="berth-num">Waited</th><th class="berth-num">Estimate</th><th class="berth-num">Reserves</th><th>Decision</th></tr></thead>
     <tbody>
     {{range .State.Jobs}}
-      <tr data-refs="{{refName .Ref}}" data-job-row="{{.ID}}">
+      <tr data-job-row="{{.ID}}">
         <td data-label="Job">{{repoLink $.State.ForgejoURL .Repo}} · {{jobLink .Name .URL}} {{refLink $.State.ForgejoURL .Repo .Ref}}<br><span class="berth-muted">{{join .RunsOn ", "}}</span></td>
         <td class="berth-num" data-label="Waited" data-sort="{{.WaitedSeconds}}"><span data-elapsed="{{since $.Now .WaitedSeconds}}">{{duration .WaitedSeconds}}</span></td>
         <td class="berth-num" data-label="Estimate" data-sort="{{.EstimateMiB}}">{{if .EstimateMiB}}{{mib .EstimateMiB}}<br><span class="berth-muted">from {{.EstimateSource}}</span>{{else}}<span class="berth-muted">unknown</span>{{end}}</td>
@@ -252,7 +252,7 @@ column's name; there and on any touch screen what is touched is at least 44px hi
     <thead><tr><th>Slot</th><th>Now</th><th class="berth-num">Started</th><th class="berth-num">Reserves</th></tr></thead>
     <tbody>
     {{range .State.Assignments}}
-      <tr data-runner="{{.ID}}" data-refs="{{runnerRefs .}}">
+      <tr data-runner="{{.ID}}">
         <td data-label="Slot">{{.Host}}/{{.Container}}<br><span class="berth-muted">{{.Scope}} · {{join .Labels ", "}}</span></td>
         <td data-label="Now">
           <span class="berth-badge {{if eq .SlotState "running"}}berth-accent{{else if not .SlotState}}berth-warn{{end}}">{{slotName .SlotState}}</span>
@@ -281,7 +281,7 @@ column's name; there and on any touch screen what is touched is at least 44px hi
     <thead><tr><th>Job</th><th>Ended</th><th>Host</th><th class="berth-num">Learned</th><th class="berth-num">Took</th><th class="berth-num">Peak</th><th class="berth-num">Reserved</th></tr></thead>
     <tbody>
     {{range .State.Recent}}
-      <tr data-refs="{{refName .Ref}}"{{if and .ReservedMiB (gt .PeakMiB .ReservedMiB)}} data-flag{{end}}>
+      <tr{{if and .ReservedMiB (gt .PeakMiB .ReservedMiB)}} data-flag{{end}}>
         <td data-label="Job">{{repoLink $.State.ForgejoURL .Repo}} · {{jobLink .Name .URL}} {{refLink $.State.ForgejoURL .Repo .Ref}}</td>
         <td data-label="Ended">{{if .Ended}}<span class="berth-badge {{endClass .Ended}}">{{.Ended}}</span>{{else}}<span class="berth-muted">not kept</span>{{end}}</td>
         <td data-label="Host">{{.Host}}</td>
@@ -381,7 +381,8 @@ column's name; there and on any touch screen what is touched is at least 44px hi
 // from its container's data-berth-src (default "panel", beside the status page), the tab,
 // the tables' search, filter, order, rows a page and page, and the details opened kept;
 // not while an event's dialog is open, which would close. The address's hash names the tab
-// (#hosts, #jobs, #runners, #learned, #config; with the ref filter #jobs?ref=<ref>), a runner
+// (#hosts, #jobs, #runners, #learned, #config; #jobs?ref=<ref> puts the ref into the tab's
+// tables' search, for a link that shows a ref's jobs), a runner
 // (#runner-<assignment>) or an event's dialog (#event-<name>). Without scripts the times stand still, the tables show every row, the
 // event cards open nothing, and the status page reloads itself (see page.html).
 "use strict";
@@ -413,6 +414,7 @@ column's name; there and on any touch screen what is touched is at least 44px hi
   // the rows a page are also remembered in the browser, where it lets the page store them.
   const sizes = [10, 25, 50, 100, 0];
   const tables = (root.berthTables ||= {});
+  const tableState = (id) => (tables[id] ||= { query: "", flag: false, column: -1, order: 1, page: 0, size: remembered(id) });
   const remembered = (id) => {
     try {
       const n = Number(localStorage.getItem(`berth-rows-${id}`) ?? 10);
@@ -444,23 +446,9 @@ column's name; there and on any touch screen what is touched is at least 44px hi
     typeof a === "number" && typeof b === "number"
       ? a - b
       : String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: "base" });
-  // The ref filter is one for all the tables (a row's data-refs are the refs it is about), kept
-  // on the container and in the address's hash (#jobs?ref=main), so that it can be shared.
-  // It is written to the hash unless the hash set it.
-  const setRef = (ref, write = true) => {
-    root.berthRef = ref;
-    const b = root.querySelector(".berth");
-    if (!b) return;
-    for (const box of b.querySelectorAll(".berth-box[data-table]")) {
-      const t = root.berthTables?.[box.dataset.table];
-      if (t) t.page = 0;
-      box.berthRender?.();
-    }
-    if (write) setHash(hashOf(b));
-  };
   for (const box of berth.querySelectorAll(".berth-box[data-table]")) {
     const id = box.dataset.table;
-    const table = (tables[id] ||= { query: "", flag: false, column: -1, order: 1, page: 0, size: remembered(id) });
+    const table = tableState(id);
     const tbody = box.querySelector("tbody");
     const rows = [...tbody.rows];
     const text = rows.map((r) => r.textContent.replace(/\s+/g, " ").toLowerCase());
@@ -471,19 +459,6 @@ column's name; there and on any touch screen what is touched is at least 44px hi
       element("option", { value: String(n), textContent: n ? String(n) : "all", selected: n === table.size })));
     const pager = element("div", { className: "berth-pager" });
     const tools = [search];
-    const refs = rows.map((r) => (r.dataset.refs || "").split(" ").filter(Boolean));
-    const names = [...new Set(refs.flat())].sort(compare);
-    // The ref filter's choice: the table's refs, and the one chosen where the table has none of it.
-    const choice = element("select");
-    choice.setAttribute("aria-label", "Only the jobs of a ref");
-    const choices = () => {
-      const ref = root.berthRef || "";
-      const list = ref && !names.includes(ref) ? [...names, ref] : names;
-      choice.replaceChildren(element("option", { value: "", textContent: "all" }),
-        ...list.map((n) => element("option", { value: n, textContent: n })));
-      choice.value = ref;
-    };
-    if (names.length || root.berthRef) tools.push(element("label", {}, "Ref", choice));
     // A table with a flag on some rows (data-flag) can show those alone.
     const flag = box.dataset.flagLabel && element("input", { type: "checkbox", checked: table.flag });
     if (flag) tools.push(element("label", {}, flag, box.dataset.flagLabel));
@@ -493,10 +468,8 @@ column's name; there and on any touch screen what is touched is at least 44px hi
     const headers = [...box.querySelectorAll("thead th")];
     const render = () => {
       const words = table.query.toLowerCase().split(/\s+/).filter(Boolean);
-      const ref = root.berthRef || "";
       const shown = rows.map((r, i) => i).filter((i) =>
-        words.every((w) => text[i].includes(w)) && (!table.flag || rows[i].hasAttribute("data-flag")) &&
-        (!ref || refs[i].includes(ref)));
+        words.every((w) => text[i].includes(w)) && (!table.flag || rows[i].hasAttribute("data-flag")));
       if (table.column >= 0) {
         const c = table.column;
         shown.sort((a, b) => table.order * compare(key(rows[a], c), key(rows[b], c)) || a - b);
@@ -552,21 +525,15 @@ column's name; there and on any touch screen what is touched is at least 44px hi
       th.replaceChildren(button);
     });
     search.addEventListener("input", () => { table.query = search.value; table.page = 0; render(); });
-    choice.addEventListener("change", () => setRef(choice.value));
-    box.berthRender = () => {
-      if (choice.isConnected) choices();
-      else if (root.berthRef) {
-        box.querySelector(".berth-tools")?.insertBefore(element("label", {}, "Ref", choice), size.parentElement);
-        choices();
-      }
+    // Searches for a text (a ref, from the hash), from the first page.
+    box.berthSearch = (query) => {
+      table.query = search.value = query;
+      table.page = 0;
       render();
     };
-    choices();
     flag?.addEventListener("change", () => { table.flag = flag.checked; table.page = 0; render(); });
-    // Shows a row: the search and filters cleared (the ref filter where the row is not of it),
-    // the page that has it.
+    // Shows a row: the search and the filter cleared, the page that has it.
     box.berthShow = (row) => {
-      if (root.berthRef && !refs[rows.indexOf(row)]?.includes(root.berthRef)) setRef("", false);
       table.query = search.value = "";
       table.flag = false;
       if (flag) flag.checked = false;
@@ -717,8 +684,7 @@ column's name; there and on any touch screen what is touched is at least 44px hi
   // the history.
   const tabs = ["hosts", "jobs", "runners", "learned", "config"];
   const current = () => root.querySelector(".berth");
-  const hashOf = (b) => `#${b.querySelector(".berth-radio:checked")?.dataset.tab || "hosts"}` +
-    (root.berthRef ? `?ref=${encodeURIComponent(root.berthRef)}` : "");
+  const hashOf = (b) => `#${b.querySelector(".berth-radio:checked")?.dataset.tab || "hosts"}`;
   const setHash = (hash) => {
     if (location.hash !== hash) history.replaceState(history.state, "", hash);
   };
@@ -729,7 +695,9 @@ column's name; there and on any touch screen what is touched is at least 44px hi
   const route = () => {
     const b = current();
     if (!b) return;
-    // A tab's hash may carry the ref filter (#jobs?ref=main); one without (or none) clears it.
+    // A hash may carry a ref (#jobs?ref=main): it goes into the search of the tab's table (a
+    // table is named as its tab; all tables without a tab), which shows the rows that name it,
+    // kept for a table not shown yet (no rows), which a later panel shows.
     const [path, query = ""] = location.hash.slice(1).split(/\?(.*)/s);
     let hash = "";
     try {
@@ -738,9 +706,12 @@ column's name; there and on any touch screen what is touched is at least 44px hi
       return;
     }
     const params = new URLSearchParams(query);
-    if (tabs.includes(hash) || hash === "" || params.has("ref")) {
-      const ref = params.get("ref") || "";
-      if (ref !== (root.berthRef || "")) setRef(ref, false);
+    if (params.has("ref")) {
+      for (const id of tabs.includes(hash) ? [hash] : tabs) {
+        const box = b.querySelector(`.berth-box[data-table="${id}"]`);
+        if (box?.berthSearch) box.berthSearch(params.get("ref"));
+        else Object.assign(tableState(id), { query: params.get("ref"), page: 0 });
+      }
     }
     if (tabs.includes(hash)) tab(b, hash);
     if (hash.startsWith("runner-")) {

@@ -22,24 +22,31 @@ func TestTheJobsShowTheirRefs(t *testing.T) {
 		For: broker.JobRef{Repo: "bob/site", Name: "e2e", Ref: "refs/pull/3/head"}}}
 	body := get(t, "/panel", fixed{s, true}).Body.String()
 	for _, want := range []string{
-		// A branch, escaped, linked part by part; the row is filtered by its name.
-		`<tr data-refs="feat/&lt;x&gt;" data-job-row="2">`,
+		// A branch, escaped, linked part by part.
 		`<a class="berth-ref" title="branch feat/&lt;x&gt;" href="https://forgejo.example.org/bob/%3Csite%3E/src/branch/feat/%3Cx%3E">feat/&lt;x&gt;</a>`,
 		// A pull request, a tag; a short name that does not tell what it is is not linked.
-		`<tr data-runner="x" data-refs="#12">`,
 		`<a class="berth-ref" title="pull request #12" href="https://forgejo.example.org/alice/app/pulls/12">#12</a>`,
-		`<tr data-refs="v1.0" data-flag>`,
 		`<a class="berth-ref" title="tag v1.0" href="https://forgejo.example.org/alice/app/src/tag/v1.0">v1.0</a>`,
 		`<span class="berth-ref" title="ref main">main</span>`,
 		`href="https://forgejo.example.org/alice/app/src/branch/main">main</a>`,
 		`href="https://forgejo.example.org/bob/site/pulls/3">#3</a>`,
-		// The filter is in the hash, for a link to share.
-		"?ref=${encodeURIComponent(root.berthRef)}", `params.get("ref")`,
+		// A ref in the hash goes into the search of the tab's tables, for a link to share;
+		// showing a runner's row clears the search.
+		`if (params.has("ref"))`, `box.berthSearch(params.get("ref"))`,
+		// A table not shown yet (no rows) keeps it for the panel that shows it.
+		`Object.assign(tableState(id), { query: params.get("ref"), page: 0 })`,
+		"table.query = search.value = query;", `table.query = search.value = "";`,
 		// On a phone each cell is under its column's name.
 		`<td data-label="Job">`, "td[data-label]::before",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the panel lacks %q", want)
+		}
+	}
+	// The search matches the ref each row shows: no ref filter of its own.
+	for _, gone := range []string{"data-refs", "berthRef", "Only the jobs of a ref"} {
+		if strings.Contains(body, gone) {
+			t.Errorf("the panel still has %q", gone)
 		}
 	}
 }
@@ -57,18 +64,6 @@ func TestRefLink(t *testing.T) {
 		if got := string(refLink(tc.base, tc.repo, tc.ref)); got != tc.want {
 			t.Errorf("refLink(%q, %q, %q) = %s, want %s", tc.base, tc.repo, tc.ref, got, tc.want)
 		}
-	}
-}
-
-func TestARunnerIsFilteredByItsJobsRefs(t *testing.T) {
-	a := broker.AssignmentState{Candidates: []broker.JobRef{{Ref: "refs/heads/main"}, {Ref: "refs/pull/2/head"},
-		{Ref: "refs/heads/main"}, {}}}
-	if got := runnerRefs(a); got != "main #2" {
-		t.Errorf("candidates: %q", got)
-	}
-	a.Running = &broker.RunningState{Ref: "refs/tags/v1"}
-	if got := runnerRefs(a); got != "v1" {
-		t.Errorf("running: %q", got)
 	}
 }
 

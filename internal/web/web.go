@@ -48,8 +48,6 @@ var pages = template.Must(template.New("").Funcs(template.FuncMap{
 	"repoLink":     repoLink,
 	"jobLink":      jobLink,
 	"refLink":      refLink,
-	"refName":      broker.RefName,
-	"runnerRefs":   runnerRefs,
 	"slotName":     slotName,
 	"endClass":     endClass,
 	"slotClass":    slotClass,
@@ -349,25 +347,6 @@ func escapePath(name string) string {
 		parts[i] = url.PathEscape(p)
 	}
 	return strings.Join(parts, "/")
-}
-
-// runnerRefs are the ref names (see broker.RefName) a runner's row is about, for the ref
-// filter: its running job's, else its candidates', space-separated (a git ref has no space).
-func runnerRefs(a broker.AssignmentState) string {
-	var names []string
-	add := func(ref string) {
-		if n := broker.RefName(ref); n != "" && !slices.Contains(names, n) {
-			names = append(names, n)
-		}
-	}
-	if a.Running != nil {
-		add(a.Running.Ref)
-	} else {
-		for _, j := range a.Candidates {
-			add(j.Ref)
-		}
-	}
-	return strings.Join(names, " ")
 }
 
 // slotName says what a runner's slot does, as people read it.

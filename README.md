@@ -501,10 +501,10 @@ address (default `run-now` beside the panel), with its own sign-in.
   day; the ones still at none dimmed). A card opens a dialog with the last events of its kind:
   when, where, what happened, the job and the details (an error, the figures). Each table has a
   search (every word, in any column), headers that sort it (ascending, descending, then the
-  broker's order again), a ref filter (one for all the tables) and pages of 10, 25, 50 or 100 rows
-  or all of them, a choice the browser remembers per table. On a phone the rows are cards. The
-  address's hash names a tab (`#hosts`, `#jobs`, `#runners`, `#learned`, `#config`; with the ref
-  filter `#jobs?ref=main`), a runner (`#runner-<assignment>`) or an event's dialog
+  broker's order again) and pages of 10, 25, 50 or 100 rows or all of them, a choice the browser
+  remembers per table; the search matches the ref each job shows. On a phone the rows are cards.
+  The address's hash names a tab (`#hosts`, `#jobs`, `#runners`, `#learned`, `#config`; with a ref
+  in the tab's search, `#jobs?ref=main`), a runner (`#runner-<assignment>`) or an event's dialog
   (`#event-<name>`), for links. The tabs are CSS alone; a small inline script runs the tables and
   the dialogs, follows the hash, counts the times each second and reads the panel again after
   each look (not while a dialog is open), keeping the tab, the tables' search, filters, order and
