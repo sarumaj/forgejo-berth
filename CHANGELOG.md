@@ -8,6 +8,12 @@ Unreleased section.
 
 ## Unreleased
 
+## 0.13.1 - 2026-12-26
+
+### Fixed
+
+- the tables' search replaces the ref filter and takes the free width
+
 ## 0.13.0 - 2026-12-25
 
 ### Added
